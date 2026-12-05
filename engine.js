@@ -12,6 +12,7 @@ const Engine = (() => {
     vehicleV: 9, vehicleSustain: 30, vehicleHard: 20, sparseVehicleV: 6,
     vehicleTail: 1.0,     // m/s: a drive keeps going (speeding up / slowing down) while faster than this
     roadStop: 180,        // s: a stop between two drives shorter than this is traffic, not an outing
+    roadMove: 120,        // s: a stop between two drives with less walking than this (red light, drive-thru) is not an outing
     sparseJitter: 35,     // m: sparse steps shorter than this are GPS drift
     anchor: 2,            // m: dense-track hysteresis against jitter
     pauseMin: 10,         // s
@@ -411,6 +412,7 @@ const Engine = (() => {
         return;
       }
       if (tr.distance < 30 && tr.movingTime < 60) return;
+      if (carBefore && carAfter && tr.movingTime < CFG.roadMove) return;
       tr.live = live && hasDense(a, b); tr.idx = [a, b]; tr.afterCar = carBefore; tr.beforeCar = carAfter;
       activities.push(tr);
     };
