@@ -463,9 +463,10 @@ function render() {
   if (r.view === 'history') return viewHistory(r.arg);
   if (r.view === 'walks') return viewWalks();
   if (r.view === 'walk') return viewWalk(r.arg);
-  if (r.view === 'records') return viewRecords();
+  if (r.view === 'records') { viewRecords(); setTimeout(() => { if (route().view === 'records') achCelebrate(true); }, 450); return; }
   if (r.view === 'settings') return viewSettings();
-  return viewToday(r.arg);
+  viewToday(r.arg);
+  if (!r.arg) setTimeout(() => { const q = route(); if (q.view !== 'records' && q.view !== 'settings' && q.view !== 'walk' && q.view !== 'walks' && q.view !== 'history' && !q.arg) achCelebrate(false); }, 450);
 }
 let navCount = 0;
 addEventListener('hashchange', () => { navCount++; render(); scrollTo(0, 0); });
@@ -991,7 +992,9 @@ function recBadges(a) {
   if (R.longest && R.longest.a === a) out.push('最久一次');
   if (R.running && R.running.a === a) out.push('跑得最多');
   if (R.mostSprints && R.mostSprints.a === a) out.push('冲刺最多');
-  return out.length ? `<span class="pill gold">${IC.trophy}纪录：${out.join(' · ')}</span>` : '';
+  const un = achOfWalk(a).map(t => t.title);
+  return (out.length ? `<span class="pill gold">${IC.trophy}纪录：${out.join(' · ')}</span>` : '') +
+    (un.length ? `<span class="pill gold">${IC.flag}解锁成就：${esc(un.slice(0, 4).join(' · '))}${un.length > 4 ? ` 等 ${un.length} 个` : ''}</span>` : '');
 }
 // small drawings for the records page
 function fitter(samples, W, H, pad) {
@@ -1092,9 +1095,9 @@ const TONE_OF = { speed: 'graphite', sprint: 'oxblood', many: 'oxblood', run: 't
 const UNIT_EN = { 'km/h': 'KM/H', mph: 'MPH', m: 'METERS', km: 'KM', '分钟': 'MIN', '次': 'TIMES', '天': 'DAYS', '之前': 'EARLY', '之后': 'LATE' };
 let medalN = 0;
 const hsl = (h, s, l) => `hsl(${h} ${s}% ${l}%)`;
-const toneColor = key => (TONE[TONE_OF[key]] || TONE.graphite).lo;
+const toneColor = (key, tone) => (TONE[tone] || TONE[TONE_OF[key]] || TONE.graphite).lo;
 function medal(o, size) {
-  const id = 'c' + (++medalN), L = o.locked, key = o.hue || 'speed', T = TONE[TONE_OF[key]] || TONE.graphite;
+  const id = 'c' + (++medalN), L = o.locked, key = o.hue || 'speed', T = TONE[o.tone] || TONE[TONE_OF[key]] || TONE.graphite;
   const c = L ? { hi: 'var(--lk-hi)', base: 'var(--lk-base)', lo: 'var(--lk-lo)', ink: 'var(--lk-ink)' } : T;
   const vs = String(o.val), n = [...vs].length, fs = o.icon ? (n <= 2 ? 36 : n <= 3 ? 31 : n <= 4 ? 27 : 22) : (n <= 2 ? 40 : n <= 3 ? 35 : n <= 4 ? 30 : 24);
   const unit = o.unitEn || UNIT_EN[o.unit] || (o.unit ? String(o.unit).toUpperCase() : '');
@@ -1104,6 +1107,8 @@ function medal(o, size) {
   const icon = o.icon ? `<g opacity="${L ? .8 : .92}">${o.icon.replace('<svg ', `<svg x="47" y="${unit ? 17 : 21}" width="26" height="26" style="color:${c.ink}" `)}</g>` : '';
   const ny = o.icon ? (unit ? 48.5 : 52.5) + fs * .72 : 67 + (fs - 33) * .3;
   const C = 2 * Math.PI * 55.5;
+  // one stud per tier along the bottom of the rim; the filled ones are earned
+  const studs = o.tiers > 1 ? Array.from({ length: o.tiers }, (_, i) => { const an = (90 + ((o.tiers - 1) / 2 - i) * (o.tiers > 7 ? 7.5 : 9)) * Math.PI / 180; return `<circle cx="${(60 + 47.5 * Math.cos(an)).toFixed(2)}" cy="${(58 + 47.5 * Math.sin(an)).toFixed(2)}" r="1.75" style="fill:${c.ink}" opacity="${i < (o.tier || 0) ? .8 : .2}"/>`; }).join('') : '';
   return `<svg class="medal" viewBox="0 0 120 124" width="${size}" height="${Math.round(size * 124 / 120)}" aria-hidden="true">
 <defs>
 <radialGradient id="${id}d" cx=".36" cy=".26" r=".9"><stop offset="0" style="stop-color:${c.hi}"/><stop offset=".55" style="stop-color:${c.base}"/><stop offset="1" style="stop-color:${c.lo}"/></radialGradient>
@@ -1114,7 +1119,7 @@ function medal(o, size) {
 <path id="${id}t" d="${arc(45.7, 180, 360, 1)}"/><path id="${id}b" d="${arc(49.3, 180, 0, 0)}"/>
 </defs>
 <ellipse cx="60" cy="113" rx="42" ry="7" fill="url(#${id}g)"/>
-${L && o.prog != null ? `<circle cx="60" cy="58" r="55.5" fill="none" style="stroke:var(--line)" stroke-width="1.4"/><circle cx="60" cy="58" r="55.5" fill="none" style="stroke:${toneColor(key)}" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="${(C * Math.max(0.02, Math.min(1, o.prog))).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 60 58)"/>` : ''}
+${L && o.prog != null ? `<circle cx="60" cy="58" r="55.5" fill="none" style="stroke:var(--line)" stroke-width="1.4"/><circle cx="60" cy="58" r="55.5" fill="none" style="stroke:${toneColor(key, o.tone)}" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="${(C * Math.max(0.02, Math.min(1, o.prog))).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 60 58)"/>` : ''}
 <circle cx="60" cy="58" r="52" fill="url(#${id}d)"/>
 <circle cx="60" cy="58" r="51.4" fill="none" stroke="url(#${id}e)" stroke-width="1.2"/>
 <circle cx="60" cy="58" r="43" fill="url(#${id}f)"/>
@@ -1124,6 +1129,7 @@ ${L || true ? '' : `<g style="${sans};font-weight:600;fill:${c.ink}" font-size="
 <text text-anchor="middle"><textPath href="#${id}t" startOffset="50%">${esc(top)}</textPath></text>
 ${bottom ? `<text text-anchor="middle"><textPath href="#${id}b" startOffset="50%">${esc(bottom)}</textPath></text>` : ''}
 <circle cx="13.6" cy="58" r=".9"/><circle cx="106.4" cy="58" r=".9"/></g>`}
+${studs}
 ${icon}
 <g style="${sans}" text-anchor="middle">
 <text x="60" y="${ny + .9}" font-size="${fs}" style="font-weight:500;fill:#fff" opacity="${L ? .8 : .55}" letter-spacing="-.6">${esc(vs)}</text>
@@ -1142,70 +1148,189 @@ function spinnable(el) {
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
 }
 const dateEn = t => { const d = LD(t); return `${d.getUTCFullYear()} · ${pad(d.getUTCMonth() + 1)} · ${pad(d.getUTCDate())}`; };
-const awardTile = o => `<button class="award${o.locked ? ' locked' : ''}" type="button" data-award="${o.id}">${medal(o, 110)}<b>${esc(o.title)}</b><small>${o.isNew ? '<em>新</em>' : ''}${o.tileSub}</small>${o.locked && o.prog != null ? `<span class="pbar"><i style="width:${(Math.max(.03, Math.min(1, o.prog)) * 100).toFixed(0)}%"></i></span>` : ''}</button>`;
+const awardTile = o => `<button class="award${o.locked ? ' locked' : ''}" type="button" data-award="${o.id}"${o.cat ? ` data-cat="${o.cat}"` : ''}>${medal(o, 110)}<b>${esc(o.title)}</b><small>${o.isNew ? '<em>新</em>' : ''}${o.tileSub}</small>${o.locked && o.prog != null ? `<span class="pbar"><i style="width:${(Math.max(.03, Math.min(1, o.prog)) * 100).toFixed(0)}%"></i></span>` : ''}</button>`;
 function awardSheet(o) {
   const d = document.createElement('dialog');
   d.className = 'awardsheet';
   d.innerHTML = `<div class="sh-medal">${medal(o, 176)}</div>
     <h3>${esc(o.title)}</h3><p class="sh-sub">${o.sub}</p>${o.desc ? `<p class="sh-desc">${o.desc}</p>` : ''}
-    ${o.locked && o.prog != null ? `<div class="sh-prog"><i style="width:${(Math.min(1, o.prog) * 100).toFixed(1)}%"></i></div>` : ''}
-    ${o.viz ? `<div class="sh-viz" style="--c:${toneColor(o.hue)};--tile:var(--surface)">${o.viz}</div>` : ''}
+    ${(o.locked || o.next) && o.prog != null && !o.secret ? `<div class="sh-prog"><i style="width:${(Math.min(1, o.prog) * 100).toFixed(1)}%;background:${toneColor(o.hue, o.tone)}"></i></div>${o.fam && o.next ? `<p class="sh-sub">${o.tier ? '下一级' : '目标'}：${esc(o.next[1])} · 还差 ${esc(o.amt)}</p>` : ''}` : ''}
+    ${o.viz ? `<div class="sh-viz" style="--c:${toneColor(o.hue, o.tone)};--tile:var(--surface)">${o.viz}</div>` : ''}
+    ${o.fam && !o.secret ? `<div class="ladder"><h4>${esc(o.fam.name)}<small>现在 ${esc(o.fam.cur(o.fam.have))}</small></h4>${o.fam.tiers.map((t, i) => { const got = i < o.tier; return `<div class="lrow${got ? '' : ' off'}">${medal(achievements().tierOf(o.fam, i, got), 46)}<span><b>${esc(t[1])}</b><small>${esc(t[2])} ${esc(o.fam.unit)}</small></span><em>${got ? mdKey(dayKey(o.fam.at[i].t)) : i === o.tier ? `还差 ${esc(o.amt)}` : ''}</em></div>`; }).join('')}</div>` : ''}
     <div class="bar">${o.go ? `<button class="btn" type="button" data-go="${o.go}">${o.goLabel || '查看这次运动'}</button>` : ''}<button class="btn secondary" type="button" data-close>好的</button></div>`;
   document.body.appendChild(d);
   d.addEventListener('click', e => { if (e.target === d || e.target.closest('[data-close],[data-go]')) { d.close(); d.remove(); } });
   d.addEventListener('cancel', () => d.remove());
   d.showModal();
+  const sm = d.querySelector('.sh-medal'); sm.tabIndex = -1; sm.focus({ preventScroll: true }); d.scrollTop = 0;
   const m = d.querySelector('.sh-medal .medal'); if (m) spinnable(m);
 }
 
-// achievements: thresholds that unlock once, with the date they were reached
-function achievements(R) {
-  const fastA = (S.speedUnit === 'mph' ? 15 : 25), fastB = (S.speedUnit === 'mph' ? 20 : 30);
-  const L = [
-    { id: 'd5', title: '5 公里', val: '5', unit: 'km', icon: IC.route, hue: 'd5', need: 5000, k: 'dist', desc: '累计走满 5 公里。' },
-    { id: 'd10', title: '10 公里', val: '10', unit: 'km', icon: IC.route, hue: 'd10', need: 10000, k: 'dist', desc: '累计走满 10 公里。' },
-    { id: 'd21', title: '半程马拉松', val: '21.1', unit: 'km', unitEn: 'HALF', hue: 'd21', need: 21097.5, k: 'dist', desc: '累计走满一个半程马拉松（21.1 km）。' },
-    { id: 'd42', title: '全程马拉松', val: '42.2', unit: 'km', unitEn: 'MARATHON', hue: 'd42', need: 42195, k: 'dist', desc: '累计走满一个全程马拉松（42.2 km）。' },
-    { id: 'd100', title: '100 公里', val: '100', unit: 'km', hue: 'd100', need: 100000, k: 'dist', desc: '累计走满 100 公里。' },
-    { id: 's100', title: '百次冲刺', val: '100', unit: '次', unitEn: 'SPRINTS', icon: IC.bolt, hue: 's100', need: 100, k: 'spr', desc: '冲刺累计 100 次。' },
-    { id: 's500', title: '五百次冲刺', val: '500', unit: '次', unitEn: 'SPRINTS', icon: IC.bolt, hue: 's500', need: 500, k: 'spr', desc: '冲刺累计 500 次。' },
-    { id: 'fa', title: '一阵风', val: String(fastA), unit: spU(), icon: IC.bolt, hue: 'fa', need: fastA / SPK(), k: 'vmax', desc: `跑出 ${fastA} ${spU()} 以上的速度。` },
-    { id: 'fb', title: '闪电', val: String(fastB), unit: spU(), icon: IC.bolt, hue: 'fb', need: fastB / SPK(), k: 'vmax', desc: `跑出 ${fastB} ${spU()} 以上的速度。` },
-    { id: 'w7', title: '一周不落', val: '7', unit: '天', unitEn: 'DAYS', icon: IC.flame, hue: 'w7', need: 7, k: 'streak', desc: '连续 7 天每天都出门运动。' },
-    { id: 'w30', title: '整月不落', val: '30', unit: '天', unitEn: 'DAYS', icon: IC.flame, hue: 'w30', need: 30, k: 'streak', desc: '连续 30 天每天都出门运动。' },
-    { id: 'park', title: '狗公园常客', val: '5', unit: '次', unitEn: 'VISITS', icon: IC.paw, hue: 'park', need: 5, k: 'park', desc: '去狗公园玩 5 次（需要打开「自动识别地点」）。' },
-    { id: 'early', title: '早起的狗', val: '7:30', unit: '之前', unitEn: 'EARLY BIRD', icon: IC.sun, hue: 'early', need: 1, k: 'early', desc: '早上 7:30 之前就出门运动。' },
-    { id: 'night', title: '夜游', val: '21:00', unit: '之后', unitEn: 'NIGHT OWL', icon: IC.moon, hue: 'night', need: 1, k: 'night', desc: '晚上 9 点以后还在外面。' },
-  ];
-  const st = { dist: 0, spr: 0, vmax: 0, park: 0, early: 0, night: 0, streak: 0 }, at = {};
+// ---------- achievements: families that level up; every tier remembers the day it was reached ----------
+const ACH_CATS = [['dist', '距离'], ['speed', '速度'], ['sprint', '冲刺'], ['habit', '坚持'], ['time', '时光'], ['explore', '探索'], ['fun', '趣味']];
+const ACH_LEVELS = [[0, '新手小狗'], [120, '小区新秀'], [300, '草地常客'], [550, '追风少年'], [850, '公园明星'], [1200, '飞毛腿'], [1600, '运动健将'], [2050, '街区传说'], [2550, '追风大师'], [3100, '草地之王'], [3700, '闪电化身'], [4350, '不知疲倦'], [5050, '传奇'], [5800, '汪界传奇'], [6600, '万狗之王']];
+const KEY_ACH = 'mio.ach.seen.v1';
+let achCache = null;
+function achievements() {
+  const sig = [S.speedUnit, S.goalKm, S.goalMin, S.goalWalks, D.places.size].join('|');
+  if (achCache && achCache.acts === D.acts && achCache.sig === sig) return achCache.out;
+  const acts = D.acts.slice().sort((x, y) => x.start - y.start), walks = acts.filter(isWalk), live = acts.filter(a => a.live);
+  const days = [...D.days.values()].filter(d => d.walks.length).sort((x, y) => x.key < y.key ? -1 : 1);
+  const noon = k => dayStart(k) + 43200e3;
   const tod = t => { const d = LD(t); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
-  const wdays = new Set(D.acts.filter(isWalk).map(a => dayKey(a.start)));
-  let run = 0, prevK = null;
-  for (const a of D.acts.slice().sort((x, y) => x.start - y.start)) {
-    if (isWalk(a)) {
-      st.dist += a.distance;
-      if (placeOf(a)?.dog) st.park++;
-      const s = tod(a.start), e = tod(a.end);
-      if (s >= 240 && s < 450) st.early++;
-      if (e >= 1260 || (e < 240 && a.end - a.start < 6 * 3600e3)) st.night++;
-      const k = dayKey(a.start);
-      if (k !== prevK) { run = prevK && addDays(prevK, 1) === k && wdays.has(prevK) ? run + 1 : 1; prevK = k; st.streak = Math.max(st.streak, run); }
-    }
-    st.spr += (a.sprints || []).length;
-    if (a.live) st.vmax = Math.max(st.vmax, a.maxV);
-    for (const m of L) if (!at[m.id] && st[m.k] >= m.need) at[m.id] = a.start;
-  }
+  const weekOf = k => addDays(k, -((keyDate(k).getUTCDay() + 6) % 7));   // the Monday of that week
+  const spr = a => a.sprints || [];
+  const W = f => walks.map(a => ({ t: a.start, v: f(a), a }));              // one event per walk
+  const Lv = f => live.map(a => ({ t: a.start, v: f(a), a }));              // ...per walk with live tracking
+  const Dy = f => days.map(d => ({ t: noon(d.key), v: f(d), day: d.key })); // ...per day with a walk
+  const weeks = new Map(); days.forEach(d => { const w = weekOf(d.key); if (!weeks.has(w)) weeks.set(w, new Set()); weeks.get(w).add(keyDate(d.key).getUTCDay()); });
+  const Wk = f => [...weeks].map(([w, set]) => ({ t: noon(addDays(w, 6)), v: f(set), day: addDays(w, 6) }));
+  const fam = [];
+  // kind 'cum': values add up; 'best': the largest so far counts.  tiers: [need, title, number on the medal, lettering]
+  const F = (id, cat, tone, icon, kind, ev, tiers, o) => {
+    let have = 0; const at = [];
+    for (const e of ev) { have = kind === 'cum' ? have + e.v : Math.max(have, e.v); while (at.length < tiers.length && have >= tiers[at.length][0] - 1e-9) at.push(e); }
+    fam.push({ id, cat, tone, icon, kind, tiers, have, at, ...o });
+  };
+  const km = (n, title, val, en) => [n * 1000, title, val || String(n), en];
+  const N = (n, title) => [n, title, String(n)];
+  const aKm = x => distText(x), aN = u => x => `${Math.ceil(x)} ${u}`, aT = x => durText(Math.ceil(x / 60) * 60);
+  const U = S.speedUnit === 'mph', K = SPK(), su = spU();
+  const sp = (kmh, mph, title) => { const x = U ? mph : kmh; return [x / K - 1e-6, title, String(x)]; };
+
+  // --- distance ---
+  F('dist', 'dist', 'sage', IC.route, 'cum', W(a => a.distance), [km(5, '5 公里'), km(10, '10 公里'), km(21.0975, '半程马拉松', '21.1', 'HALF'), km(42.195, '全程马拉松', '42.2', 'MARATHON'), km(100, '百公里'), km(200, '两百公里'), km(300, '三百公里'), km(500, '千里之行'), km(1000, '万水千山')],
+    { name: '累计距离', unit: 'km', amt: aKm, cur: distText, desc: t => `所有运动加起来走满 ${t[2]} 公里。` });
+  F('far', 'dist', 'sage', IC.flag, 'best', W(a => a.distance), [km(1, '一公里'), km(2, '两公里'), km(3, '三公里'), km(4, '四公里'), km(5, '五公里远征'), km(8, '长途跋涉')],
+    { name: '单次最远', unit: 'km', amt: aKm, cur: distText, desc: t => `一次运动走满 ${t[2]} 公里。` });
+  F('day', 'dist', 'sage', IC.sun, 'best', Dy(d => d.dist), [km(2, '充实的一天'), km(3, '一天三公里'), km(5, '一天五公里'), km(8, '一天八公里'), km(10, '一天十公里')],
+    { name: '一天最远', unit: 'km', amt: aKm, cur: distText, desc: t => `一天之内走满 ${t[2]} 公里。` });
+  { const tot = new Map(); F('week', 'dist', 'sage', IC.cal, 'best', Dy(d => { const w = weekOf(d.key); tot.set(w, (tot.get(w) || 0) + d.dist); return tot.get(w); }), [km(10, '一周十公里'), km(15, '一周十五公里'), km(20, '一周二十公里'), km(30, '一周三十公里'), km(50, '一周五十公里')],
+    { name: '一周距离', unit: 'km', amt: aKm, cur: distText, desc: t => `周一到周日加起来走满 ${t[2]} 公里。` }); }
+  { const tot = new Map(); F('month', 'dist', 'sage', IC.cal, 'best', Dy(d => { const m = d.key.slice(0, 7); tot.set(m, (tot.get(m) || 0) + d.dist); return tot.get(m); }), [km(30, '月行三十公里'), km(50, '月行五十公里'), km(100, '月行百公里'), km(150, '月行一百五'), km(200, '月行两百公里')],
+    { name: '一个月的距离', unit: 'km', amt: aKm, cur: distText, desc: t => `一个自然月里走满 ${t[2]} 公里。` }); }
+
+  // --- speed ---
+  F('vmax', 'speed', 'graphite', IC.bolt, 'best', live.map(a => ({ t: a.maxAt || a.start, v: a.maxV, a })), [sp(15, 10, '小跑腿'), sp(20, 12, '加速度'), sp(25, 15, '一阵风'), sp(30, 18, '闪电'), sp(35, 22, '追风'), sp(40, 25, '风驰电掣'), sp(45, 28, '超越极限')],
+    { name: '最高速度', unit: su, amt: x => `${(x * K).toFixed(1)} ${su}`, cur: spdText, desc: t => `跑出 ${t[2]} ${su} 以上的速度。` });
+  { const fv = (U ? 18 : 30) / K; F('fast', 'speed', 'graphite', IC.run, 'cum', Lv(a => a.maxV >= fv ? 1 : 0), [N(1, '破风'), N(5, '破风五次'), N(10, '破风十次'), N(25, '破风常客'), N(50, '破风专家'), N(100, '破风大师')],
+    { name: `跑过 ${U ? 18 : 30} ${su} 的运动`, unit: '次', amt: aN('次'), cur: v => v + ' 次', desc: t => `有 ${t[2]} 次运动的最高速度超过 ${U ? 18 : 30} ${su}。` }); }
+  { let best = 0; F('rb', 'speed', 'graphite', IC.trophy, 'cum', Lv(a => { const v = best > 0 && a.maxV > best ? 1 : 0; best = Math.max(best, a.maxV); return v; }), [N(1, '刷新纪录'), N(3, '再创新高'), N(5, '纪录粉碎机'), N(10, '不断突破')],
+    { name: '刷新速度纪录', unit: '次', unitEn: 'RECORDS', amt: aN('次'), cur: v => v + ' 次', desc: t => `把自己的最高速度纪录刷新了 ${t[2]} 次。` }); }
+
+  // --- sprints ---
+  F('spr', 'sprint', 'oxblood', IC.bolt, 'cum', Lv(a => spr(a).length), [N(50, '五十次冲刺'), N(100, '百次冲刺'), N(250, '冲刺达人'), N(500, '五百次冲刺'), N(1000, '千次冲刺'), N(2000, '两千次冲刺'), N(5000, '五千次冲刺')],
+    { name: '累计冲刺', unit: '次', unitEn: 'SPRINTS', amt: aN('次'), cur: v => v + ' 次', desc: t => `冲刺累计 ${t[2]} 次。` });
+  F('sprlen', 'sprint', 'oxblood', IC.run, 'best', Lv(a => Math.max(0, ...spr(a).map(s => s.dist))), [N(50, '五十米冲刺'), N(100, '百米飞狗'), N(150, '一百五十米'), N(200, '两百米冲刺'), N(300, '三百米长冲'), N(400, '一圈操场')],
+    { name: '最长的一次冲刺', unit: 'm', amt: x => `${Math.ceil(x)} m`, cur: distText, desc: t => `一口气冲刺 ${t[2]} 米以上。` });
+  F('sprn', 'sprint', 'oxblood', IC.bolt, 'best', Lv(a => spr(a).length), [N(10, '十连冲'), N(20, '二十连冲'), N(30, '三十连冲'), N(45, '停不下来'), N(60, '永动机'), N(80, '八十连冲'), N(100, '百连冲')],
+    { name: '一次运动里的冲刺', unit: '次', unitEn: 'SPRINTS', amt: aN('次'), cur: v => v + ' 次', desc: t => `一次运动里冲刺 ${t[2]} 次以上。` });
+  F('sprdist', 'sprint', 'oxblood', IC.route, 'cum', Lv(a => spr(a).reduce((s, x) => s + x.dist, 0)), [km(1, '冲刺一公里'), km(5, '冲刺五公里'), km(10, '冲刺十公里'), km(25, '冲刺二十五公里'), km(50, '冲刺五十公里'), km(100, '冲刺一百公里')],
+    { name: '累计冲刺距离', unit: 'km', amt: aKm, cur: distText, desc: t => `所有冲刺加起来跑满 ${t[2]} 公里。` });
+
+  // --- habit ---
+  { let run = 0, prev = null; F('streak', 'habit', 'ochre', IC.flame, 'best', Dy(d => { run = prev && addDays(prev, 1) === d.key ? run + 1 : 1; prev = d.key; return run; }), [N(3, '三天热身'), N(7, '一周不落'), N(14, '两周不落'), N(30, '整月不落'), N(60, '六十天不落'), N(100, '百日不落'), N(365, '全年无休')],
+    { name: '连续运动', unit: '天', amt: aN('天'), cur: v => v + ' 天', desc: t => `连续 ${t[2]} 天每天都出门运动。` }); }
+  F('days', 'habit', 'ochre', IC.cal, 'cum', Dy(() => 1), [N(10, '十天'), N(30, '三十天'), N(50, '五十天'), N(100, '一百天'), N(200, '两百天'), N(365, '三百六十五天')],
+    { name: '运动天数', unit: '天', amt: aN('天'), cur: v => v + ' 天', desc: t => `一共有 ${t[2]} 天出门运动。` });
+  F('walks', 'habit', 'ochre', IC.paw, 'cum', W(() => 1), [N(10, '十次出门'), N(25, '二十五次出门'), N(50, '五十次出门'), N(100, '百次出门'), N(250, '两百五十次'), N(500, '五百次出门'), N(1000, '千次出门')],
+    { name: '运动次数', unit: '次', unitEn: 'WALKS', amt: aN('次'), cur: v => v + ' 次', desc: t => `一共出门运动 ${t[2]} 次。` });
+  F('hours', 'habit', 'ochre', IC.clock, 'cum', W(a => a.movingTime), [[5 * 3600, '五小时', '5'], [10 * 3600, '十小时', '10'], [24 * 3600, '一整天', '24'], [50 * 3600, '五十小时', '50'], [100 * 3600, '一百小时', '100'], [200 * 3600, '两百小时', '200']],
+    { name: '累计运动时间', unit: '小时', unitEn: 'HOURS', amt: aT, cur: durText, desc: t => `真正在动的时间加起来满 ${t[2]} 小时。` });
+  F('perfect', 'habit', 'ochre', IC.trophy, 'cum', Dy(d => fracs(d).every(x => x >= 1) ? 1 : 0), [N(1, '完美一天'), N(5, '五个完美日'), N(10, '十个完美日'), N(30, '三十个完美日'), N(100, '一百个完美日')],
+    { name: '三个圆环全满的日子', unit: '天', amt: aN('天'), cur: v => v + ' 天', desc: t => `有 ${t[2]} 天把距离、活动、散步三个圆环全部合上。` });
+  { let run = 0, prev = null; F('goal', 'habit', 'ochre', IC.flag, 'best', Dy(d => { const ok = fracs(d)[0] >= 1; run = ok ? (prev && addDays(prev, 1) === d.key ? run + 1 : 1) : 0; prev = ok ? d.key : null; return run; }), [N(3, '三天达标'), N(7, '七天达标'), N(14, '十四天达标'), N(30, '三十天达标')],
+    { name: '连续完成距离目标', unit: '天', amt: aN('天'), cur: v => v + ' 天', desc: t => `连续 ${t[2]} 天完成每天的距离目标。` }); }
+  F('fullweek', 'habit', 'ochre', IC.cal, 'cum', Wk(set => set.size === 7 ? 1 : 0), [N(1, '全勤周'), N(4, '全勤一个月'), N(12, '全勤一个季度'), N(26, '全勤半年'), N(52, '全勤一年')],
+    { name: '全勤的星期', unit: '周', unitEn: 'WEEKS', amt: aN('周'), cur: v => v + ' 周', desc: t => `有 ${t[2]} 个星期从周一到周日天天出门。` });
+
+  // --- time of day ---
+  F('early', 'time', 'graphite', IC.sun, 'cum', W(a => { const s = tod(a.start); return s >= 240 && s < 450 ? 1 : 0; }), [N(1, '早起的狗'), N(5, '晨练常客'), N(20, '晨练达人'), N(50, '日出守望者'), N(100, '一百个清晨')],
+    { name: '7:30 之前出门', unit: '次', unitEn: 'MORNINGS', amt: aN('次'), cur: v => v + ' 次', desc: t => `早上 7:30 之前出门运动 ${t[2]} 次。` });
+  F('night', 'time', 'navy', IC.moon, 'cum', W(a => { const e = tod(a.end); return e >= 1260 || (e < 240 && a.end - a.start < 6 * 3600e3) ? 1 : 0; }), [N(1, '夜游'), N(5, '夜猫子'), N(20, '月光漫步'), N(50, '守夜者'), N(100, '一百个夜晚')],
+    { name: '晚上 9 点以后还在外面', unit: '次', unitEn: 'NIGHTS', amt: aN('次'), cur: v => v + ' 次', desc: t => `晚上 9 点以后还在外面 ${t[2]} 次。` });
+  F('long', 'time', 'navy', IC.clock, 'best', W(a => a.movingTime), [[20 * 60, '二十分钟', '20'], [30 * 60, '半小时', '30'], [45 * 60, '三刻钟', '45'], [60 * 60, '一小时', '60'], [90 * 60, '一个半小时', '90'], [120 * 60, '两小时', '120']],
+    { name: '一次运动的时间', unit: '分钟', amt: aT, cur: durText, desc: t => `一次运动里真正在动的时间超过 ${t[2]} 分钟。` });
+  F('triple', 'time', 'navy', IC.paw, 'cum', Dy(d => d.walks.length >= 3 ? 1 : 0), [N(1, '一天三遛'), N(5, '三遛五天'), N(20, '三遛二十天'), N(50, '三遛五十天')],
+    { name: '一天出门三次以上', unit: '天', amt: aN('天'), cur: v => v + ' 天', desc: t => `有 ${t[2]} 天出门运动三次以上。` });
+  F('weekend', 'time', 'navy', IC.cal, 'cum', Wk(set => set.has(6) && set.has(0) ? 1 : 0), [N(1, '周末双打'), N(4, '周末不宅'), N(12, '周末战士'), N(26, '半年周末'), N(52, '全年周末')],
+    { name: '周六周日都出门的周末', unit: '个', unitEn: 'WEEKENDS', amt: aN('个'), cur: v => v + ' 个', desc: t => `有 ${t[2]} 个周末，周六周日两天都出门。` });
+
+  // --- places ---
+  F('park', 'explore', 'terracotta', IC.paw, 'cum', W(a => placeOf(a)?.dog ? 1 : 0), [N(1, '初访狗公园'), N(5, '狗公园常客'), N(10, '狗公园熟客'), N(25, '狗公园红人'), N(50, '狗公园之星'), N(100, '狗公园传奇')],
+    { name: '去狗公园', unit: '次', unitEn: 'VISITS', amt: aN('次'), cur: v => v + ' 次', desc: t => `去狗公园玩 ${t[2]} 次（需要打开「自动识别地点」）。` });
+  { const seen = new Set(); F('places', 'explore', 'terracotta', IC.pin, 'best', W(a => { const p = placeOf(a); if (p) seen.add(p.name); return seen.size; }), [N(1, '第一个地方'), N(2, '两个地方'), N(3, '三个地方'), N(5, '五个地方'), N(10, '十个地方'), N(20, '二十个地方')],
+    { name: '去过的公园和地点', unit: '个', unitEn: 'PLACES', amt: aN('个'), cur: v => v + ' 个', desc: t => `在 ${t[2]} 个不同的公园或地点运动过（需要打开「自动识别地点」）。` }); }
+  F('away', 'explore', 'terracotta', IC.flag, 'best', W(a => D.A && D.A.home ? E.hav(feats(a).mid, D.A.home) : 0), [km(1, '走出小区'), km(5, '五公里外'), km(10, '十公里外'), km(25, '跨城'), km(50, '百里之外'), km(100, '远行'), km(500, '千里之外')],
+    { name: '离家最远的一次运动', unit: 'km', amt: aKm, cur: distText, desc: t => `在离家 ${t[2]} 公里以外的地方运动。` });
+
+  // --- for fun: hidden until the first one is earned ---
+  F('zoom', 'fun', 'oxblood', IC.run, 'cum', W(a => a.live && a.distance >= 1000 && feats(a).ratio >= 40 ? 1 : 0), [N(1, '原地陀螺'), N(5, '陀螺五转'), N(20, '永动陀螺')],
+    { name: '在一小块地方跑出一公里', unit: '次', amt: aN('次'), cur: v => v + ' 次', hidden: true, hint: '在一小块地方里跑出很远的路。', desc: t => `在一小块地方里来回跑出一公里以上，${t[2]} 次。` });
+  F('combo', 'fun', 'oxblood', IC.bolt, 'cum', W(a => { const s = spr(a); for (let i = 4; i < s.length; i++) if (s[i].t0 - s[i - 4].t0 <= 180e3) return 1; return 0; }), [N(1, '连珠炮'), N(10, '连珠炮十发'), N(50, '停不下来的连珠炮')],
+    { name: '三分钟内冲刺五次', unit: '次', amt: aN('次'), cur: v => v + ' 次', hidden: true, hint: '短时间里连着冲刺好几次。', desc: t => `三分钟之内连着冲刺五次，这样的运动有 ${t[2]} 次。` });
+  F('quick', 'fun', 'graphite', IC.bolt, 'cum', W(a => spr(a).some(s => s.t0 - a.start <= 60e3) ? 1 : 0), [N(1, '开门就冲'), N(10, '急性子'), N(50, '迫不及待')],
+    { name: '出门一分钟内就冲刺', unit: '次', amt: aN('次'), cur: v => v + ' 次', hidden: true, hint: '一出门就按捺不住。', desc: t => `出门不到一分钟就开始冲刺，${t[2]} 次。` });
+  F('zen', 'fun', 'sage', IC.paw, 'cum', W(a => a.live && a.movingTime >= 1200 && !spr(a).length ? 1 : 0), [N(1, '佛系散步'), N(10, '淡定'), N(30, '禅师')],
+    { name: '二十分钟以上、一次都不冲刺', unit: '次', amt: aN('次'), cur: v => v + ' 次', hidden: true, hint: '慢慢走，一次也不跑。', desc: t => `走了二十分钟以上却一次都没冲刺，${t[2]} 次。` });
+  F('midnight', 'fun', 'navy', IC.moon, 'cum', W(a => hourOf(a.start) < 4 || (dayKey(a.start) !== dayKey(a.end) && a.end - a.start < 6 * 3600e3) ? 1 : 0), [N(1, '午夜漫步'), N(5, '午夜常客'), N(20, '不眠之夜')],
+    { name: '过了半夜还在外面', unit: '次', amt: aN('次'), cur: v => v + ' 次', hidden: true, hint: '很晚很晚的时候。', desc: t => `过了半夜十二点还在外面，${t[2]} 次。` });
+  F('allday', 'fun', 'terracotta', IC.sun, 'cum', Dy(d => new Set(d.walks.map(a => { const h = hourOf(a.start); return h < 11 ? 0 : h < 17 ? 1 : 2; })).size === 3 ? 1 : 0), [N(1, '早中晚'), N(10, '一日三餐'), N(30, '全天候')],
+    { name: '上午、下午、晚上都出门的一天', unit: '天', amt: aN('天'), cur: v => v + ' 天', hidden: true, hint: '一天里三个时段都出门。', desc: t => `上午、下午、晚上都出门运动的日子有 ${t[2]} 天。` });
+
+  // --- what the page shows ---
   const recent = Date.now() - 3 * 86400e3;
-  return L.map(m => {
-    const have = st[m.k], done = !!at[m.id];
-    const left = m.need - have;
-    const leftTxt = m.k === 'dist' ? `还差 ${distText(left)}` : m.k === 'vmax' ? `最快 ${spdText(have)}` : m.k === 'early' || m.k === 'night' ? '还没有过' : `还差 ${Math.ceil(left)} ${m.k === 'streak' ? '天' : '次'}`;
-    return { ...m, locked: !done, prog: done ? 1 : have / m.need, isNew: done && at[m.id] >= recent, date: done ? dateEn(at[m.id]) : '', date: done ? dateEn(at[m.id]) : '', date: done ? dateEn(at[m.id]) : '', date: done ? dateEn(at[m.id]) : '', date: done ? dateEn(at[m.id]) : '', date: done ? dateEn(at[m.id]) : '', date: done ? dateEn(at[m.id]) : '',
-      tileSub: done ? `${mdKey(dayKey(at[m.id]))}获得` : leftTxt,
-      sub: done ? `${mdKey(dayKey(at[m.id]))}获得` : `还没获得 · ${leftTxt}` };
+  // one tier as a medal
+  const tierOf = (f, i, earned) => ({ id: `a-${f.id}`, key: `${f.id}:${i}`, fam: f, cat: f.cat, tone: f.tone, hue: f.id, icon: f.icon, title: f.tiers[i][1], val: f.tiers[i][2], unit: f.unit, unitEn: f.tiers[i][3] || f.unitEn, locked: !earned, e: earned ? f.at[i] : null, pts: 10 * (i + 1) });
+  let xp = 0, total = 0; const earned = [];
+  const list = fam.map(f => {
+    const n = f.at.length, T = f.tiers.length, next = n < T ? f.tiers[n] : null, secret = !!f.hidden && !n, e = n ? f.at[n - 1] : null;
+    total += T; for (let i = 0; i < n; i++) { const t = tierOf(f, i, true); xp += t.pts; earned.push(t); }
+    const base = f.kind === 'cum' && n ? f.tiers[n - 1][0] : 0;
+    const prog = next ? Math.max(0, Math.min(1, (f.have - base) / (next[0] - base))) : 1, amt = next ? f.amt(Math.max(0, next[0] - f.have)) : '';
+    const o = tierOf(f, Math.max(0, n - 1), n > 0);
+    return { ...o, tier: n, tiers: T, prog, secret, next, amt, isNew: !!e && e.t >= recent,
+      ...(secret ? { title: '？？？', val: '?', unit: '', unitEn: '', icon: null } : {}),
+      tileSub: secret ? '隐藏成就' : !n ? `还差 ${amt}` : next ? `再 ${amt}${/[A-Za-z]$/.test(amt) ? ' ' : ''}升级` : '已满级',
+      sub: secret ? '隐藏成就 · 还没发现' : n ? `${mdKey(dayKey(e.t))}获得 · 第 ${n} / ${T} 级` : `还没获得 · 还差 ${amt}`,
+      desc: secret ? `提示：${f.hint}` : f.desc(f.tiers[Math.max(0, n - 1)]),
+      go: e && e.a ? `#/walk/${e.a.start}` : e && e.day ? `#/today/${e.day}` : null, goLabel: e && e.a ? '查看这次运动' : '查看这一天' };
   });
+  earned.sort((x, y) => y.e.t - x.e.t);
+  let li = 0; while (li + 1 < ACH_LEVELS.length && xp >= ACH_LEVELS[li + 1][0]) li++;
+  const level = { n: li + 1, title: ACH_LEVELS[li][1], from: ACH_LEVELS[li][0], next: ACH_LEVELS[li + 1] || null };
+  const nextUp = list.filter(o => o.next && !o.secret && o.prog > 0).sort((x, y) => y.prog - x.prog).slice(0, 6);
+  const out = { list, earned, xp, total, level, nextUp, tierOf };
+  achCache = { acts: D.acts, sig, out };
+  return out;
+}
+// the achievements this walk unlocked (shown on its own page)
+const achOfWalk = a => achievements().earned.filter(t => t.e.a === a);
+// a pop-up for what was unlocked since the app was last looked at
+function achCelebrate(fromRecords) {
+  if (D.demo || !D.acts.length || document.querySelector('dialog[open]')) return;
+  const A = achievements(), ids = A.earned.map(t => t.key);
+  const seen = ls.get(KEY_ACH);
+  if (!Array.isArray(seen)) { ls.set(KEY_ACH, ids); return; }   // first time: nothing to announce
+  const had = new Set(seen), fresh = A.earned.filter(t => !had.has(t.key)).sort((x, y) => y.pts - x.pts);
+  if (ids.length !== seen.length || fresh.length) ls.set(KEY_ACH, ids);
+  if (!fresh.length) return;
+  const top = fresh[0], more = fresh.slice(1, 7), d = document.createElement('dialog');
+  d.className = 'awardsheet celebrate';
+  d.style.setProperty('--c', toneColor(top.hue, top.tone));
+  d.innerHTML = `<p class="cel-eye">${fresh.length > 1 ? `解锁了 ${fresh.length} 个新成就` : '新成就'}</p>
+    <div class="sh-medal">${medal(top, 176)}</div>
+    <h3>${esc(top.title)}</h3><p class="sh-desc">${esc(top.fam.desc(top.fam.tiers[+top.key.split(':')[1]]))}</p>
+    ${more.length ? `<div class="cel-more">${more.map(t => `<span>${medal(t, 54)}<small>${esc(t.title)}</small></span>`).join('')}</div>${fresh.length > 7 ? `<p class="sh-sub">还有 ${fresh.length - 7} 个</p>` : ''}` : ''}
+    <div class="bar">${fromRecords ? '' : '<button class="btn secondary" type="button" data-go="#/records">看全部成就</button>'}<button class="btn" type="button" data-close>太棒了</button></div>`;
+  document.body.appendChild(d);
+  d.addEventListener('click', e => { if (e.target === d || e.target.closest('[data-close],[data-go]')) { d.close(); d.remove(); } });
+  d.addEventListener('cancel', () => d.remove());
+  d.showModal();
+  const sm = d.querySelector('.sh-medal'); sm.tabIndex = -1; sm.focus({ preventScroll: true }); d.scrollTop = 0;
 }
 
+let recCat = 'all';
 let recRingMode = 'week';
 function viewRecords() {
   const R = records();
@@ -1259,9 +1384,16 @@ function viewRecords() {
   if (R.streak) recs.push({ id: 'r-streak', title: '连续运动', hue: 'streak', record: true, icon: IC.flame, val: String(R.streak), unit: '天', unitEn: 'DAYS', unitEn: 'DAYS', unitEn: 'DAYS', unitEn: 'DAYS', unitEn: 'DAYS', unitEn: 'DAYS', unitEn: 'DAYS',
     tileSub: R.streakNow === R.streak ? '还在继续' : `现在 ${R.streakNow} 天`, sub: R.streakNow === R.streak ? '每天都出门了，还在继续' : R.streakNow ? `现在连续 ${R.streakNow} 天` : '',
     desc: '每天至少出门运动一次。下面是最近四周，填满的是出门的日子。', viz: vizStreak(), go: null });
-  const ach = achievements(R), got = ach.filter(m => !m.locked);
-  ach.sort((x, y) => (x.locked - y.locked) || (y.prog - x.prog));
+  // achievements: earned first (newest first), then the ones in progress, hidden ones last
+  const A = achievements(), ach = A.list.slice().sort((x, y) => (x.locked - y.locked) || (x.secret - y.secret) || (x.locked ? y.prog - x.prog : y.e.t - x.e.t));
   const awards = new Map([...recs, ...ach].map(o => [o.id, o]));
+  const lv = A.level, lvp = lv.next ? (A.xp - lv.from) / (lv.next[0] - lv.from) : 1, CL = 2 * Math.PI * 34;
+  const levelCard = `<section class="card lvcard"><div class="lvring"><svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="34" fill="none" style="stroke:var(--line)" stroke-width="7"/><circle cx="40" cy="40" r="34" fill="none" stroke="#f0a92c" stroke-width="7" stroke-linecap="round" stroke-dasharray="${(CL * Math.max(.02, lvp)).toFixed(1)} ${CL.toFixed(1)}" transform="rotate(-90 40 40)"/></svg><div><small>LV</small><b>${lv.n}</b></div></div>
+    <div class="lvinfo"><h2>${esc(lv.title)}</h2><p>奖章 <b>${A.earned.length}</b> / ${A.total} · <b>${A.xp}</b> 分</p><p class="lvnext">${lv.next ? `再 ${lv.next[0] - A.xp} 分升到 Lv.${lv.n + 1} ${esc(lv.next[1])}` : '已经是最高等级'}</p></div></section>`;
+  const mini = (o, sub) => `<button class="mini" type="button" data-award="${o.id}">${medal(o, 76)}<b>${esc(o.title)}</b><small>${sub}</small></button>`;
+  const nextRow = A.nextUp.length ? `<h2 class="sec-title">快到手了<small>往左滑看更多</small></h2><div class="hrow">${A.nextUp.map(o => mini({ ...A.tierOf(o.fam, o.tier, false), prog: o.prog }, `还差 ${esc(o.amt)}`)).join('')}</div>` : '';
+  const recentRow = A.earned.length ? `<h2 class="sec-title">最近获得<small>最新的 ${Math.min(12, A.earned.length)} 枚</small></h2><div class="hrow">${A.earned.slice(0, 12).map(t => mini(t, mdKey(dayKey(t.e.t)))).join('')}</div>` : '';
+  const catBar = `<div class="catbar" role="group" aria-label="成就分类">${[['all', '全部'], ...ACH_CATS].map(([k, l]) => { const xs = ach.filter(o => k === 'all' || o.cat === k); return `<button type="button" data-cat="${k}" aria-pressed="${k === recCat}">${l}<small>${xs.reduce((n, o) => n + o.tier, 0)}/${xs.reduce((n, o) => n + o.tiers, 0)}</small></button>`; }).join('')}</div>`;
 
   // rings: the best of the last 7 days (or today) against the three all-time records
   let ringsCard = '';
@@ -1295,12 +1427,15 @@ function viewRecords() {
   const clockCard = walksAll.length ? `<section class="card"><h2>什么时候出门</h2><p class="hint">每一段是一次运动，颜色越深的时段出门越多</p>
       <div class="dialwrap">${dial24(walksAll)}<div class="dialc">${R.slot ? `<small>最常在</small><b>${R.slot[0]}</b><small>${R.slot[1]} / ${R.tot.n} 次</small>` : ''}</div></div>
       ${facts.length ? `<ul class="facts">${facts.map(([c, ic, f]) => `<li style="--c:${c}"><span class="chip">${ic}</span><span>${f}</span></li>`).join('')}</ul>` : ''}</section>` : '';
-  root.innerHTML = banners() + head(`${S.name} 的个人最佳`, '纪录') + ringsCard +
+  root.innerHTML = banners() + head(`${S.name} 的个人最佳`, '纪录') + levelCard + nextRow + recentRow + ringsCard +
     `<h2 class="sec-title">个人纪录<small>点奖章看详情</small></h2><div class="awards">${recs.map(awardTile).join('')}</div>` +
-    `<h2 class="sec-title">成就<small>已获得 ${got.length} / ${ach.length}</small></h2><div class="awards">${ach.map(awardTile).join('')}</div>` + clockCard +
+    `<h2 class="sec-title">成就<small>${A.list.length} 个系列 · ${A.total} 枚奖章</small></h2>${catBar}<div class="awards" id="achGrid">${ach.map(awardTile).join('')}</div>` + clockCard +
     `<p class="group-foot" style="margin-top:4px">速度、距离和冲刺都来自还原出来的运动：用项圈的速度读数和 GPS 位置一起，算出每一秒最可能的位置和速度。冲刺：至少 ${E.CFG.sprintMin} 秒都快过 ${Math.round(E.CFG.sprintV * SPK())} ${spU()}。速度纪录只算打开 LIVE 的运动。</p>`;
   root.querySelectorAll('[data-rmode]').forEach(b => b.addEventListener('click', () => { recRingMode = b.dataset.rmode; root.querySelectorAll('[data-rmode]').forEach(x => x.setAttribute('aria-pressed', String(x === b))); $('#kring').innerHTML = ringsBody(); }));
   root.querySelectorAll('[data-award]').forEach(b => b.addEventListener('click', () => { const o = awards.get(b.dataset.award); if (o) awardSheet(o); }));
+  const pick = () => { root.querySelectorAll('.catbar [data-cat]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.cat === recCat))); root.querySelectorAll('#achGrid .award').forEach(x => { x.hidden = recCat !== 'all' && x.dataset.cat !== recCat; }); };
+  root.querySelectorAll('.catbar [data-cat]').forEach(b => b.addEventListener('click', () => { recCat = b.dataset.cat; pick(); }));
+  pick();
 }
 
 // ---------- view: settings ----------
