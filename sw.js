@@ -1,10 +1,16 @@
 // Offline support: the app shell is cached on install; map tiles you've viewed are kept for offline use.
-const VERSION = 'mio-v32';
+const VERSION = 'mio-v33';
 const TILES = 'mio-tiles';
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'engine.js', 'leaflet.js', 'leaflet.css', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // Every file is fetched afresh: past the browser's own cache, and (the version in the address) past any copy
+  // of the previous version that the server's CDN still holds for a few minutes after a release.
+  e.waitUntil(caches.open(VERSION).then(c => Promise.all(SHELL.map(async u => {
+    const res = await fetch(u + '?v=' + VERSION, { cache: 'reload' });
+    if (!res.ok) throw new Error(u + ' ' + res.status);
+    await c.put(u, res);
+  }))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
@@ -24,7 +30,8 @@ self.addEventListener('fetch', e => {
   if (url.origin === self.location.origin) {
     e.respondWith(caches.open(VERSION).then(async cache => {
       const hit = await cache.match(req, { ignoreSearch: true });
-      const net = fetch(req).then(res => { if (res.ok) cache.put(req, res.clone()); return res; }).catch(() => hit);
+      const net = fetch(req, { cache: 'no-cache' }).then(res => { if (res.ok) cache.put(req, res.clone()); return res; }).catch(() => hit);
+      e.waitUntil(net.then(() => {}, () => {}));   // let the refresh finish even after the answer has gone out
       return hit || net;
     }));
     return;

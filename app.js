@@ -1192,6 +1192,7 @@ function awardSheet(o) {
 const ACH_CATS = [['dist', '距离'], ['speed', '速度'], ['sprint', '冲刺'], ['habit', '坚持'], ['time', '时光'], ['explore', '探索'], ['fun', '趣味']];
 const ACH_LEVELS = [[0, '新手小狗'], [120, '小区新秀'], [300, '草地常客'], [550, '追风少年'], [850, '公园明星'], [1200, '飞毛腿'], [1600, '运动健将'], [2050, '街区传说'], [2550, '追风大师'], [3100, '草地之王'], [3700, '闪电化身'], [4350, '不知疲倦'], [5050, '传奇'], [5800, '汪界传奇'], [6600, '万狗之王']];
 const KEY_ACH = 'mio.ach.seen.v1';
+const APP_VERSION = 33;   // keep in step with VERSION in sw.js
 let achCache = null;
 function achievements() {
   const sig = [S.speedUnit, S.goalKm, S.goalMin, S.goalWalks, D.places.size].join('|');
@@ -1501,6 +1502,7 @@ function viewSettings() {
       <div class="row"><button class="btn danger" type="button" data-do="clear" ${D.files.length || D.synced.length ? '' : 'disabled'}>清除全部数据</button></div>
     </div>
     <p class="group-foot">${DB.ok() ? '数据只保存在这台设备上，不会上传。' : '这个浏览器不允许保存数据（可能是无痕模式），关掉页面后数据会丢失。'}</p>
+    <p class="group-foot">版本 ${APP_VERSION}</p>
     <div class="group-title">显示</div><div class="group">
       <div class="row"><label for="sUnit">速度单位</label><select id="sUnit" style="width:auto"><option value="kmh" ${S.speedUnit !== 'mph' ? 'selected' : ''}>km/h</option><option value="mph" ${S.speedUnit === 'mph' ? 'selected' : ''}>mph</option></select></div>
       <div class="row"><label for="sTz">时区</label><select id="sTz"><option value="">跟随手机（${esc(sysTz)}）</option>${tzs.map(z => `<option value="${esc(z)}" ${S.tz === z ? 'selected' : ''}>${esc(z)}</option>`).join('')}</select></div>
@@ -1683,6 +1685,10 @@ function demoPoints() {
   render();
   pullSync();
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - (S.lastSync || 0) > 5 * 60e3) pullSync(); });
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    // when a new version takes over while the app is open, load it straight away instead of waiting for the next launch
+    if (navigator.serviceWorker.controller) { let done = false; navigator.serviceWorker.addEventListener('controllerchange', () => { if (!done) { done = true; location.reload(); } }); }
+    navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
+  }
 })();
 })();
