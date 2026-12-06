@@ -119,16 +119,34 @@ const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(
 const isDark = () => { const th = document.documentElement.dataset.theme; return th === 'dark' || (th !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches); };
 
 // ---------- data ----------
-const D = { files: [], synced: [], health: new Map(), names: [], places: new Map(), placeNames: new Map(), tags: [], uplaces: [], demo: false, A: null, days: new Map(), acts: [], byId: new Map() };
+const D = { files: [], synced: [], health: new Map(), names: [], places: new Map(), placeNames: new Map(), tags: [], uplaces: [], hidden: [], trash: [], demo: false, A: null, days: new Map(), acts: [], byId: new Map() };
 const isWalk = a => a.distance >= 50 && a.vehicleTime < a.duration * 0.5;
 const trk = a => a.path || a.samples;   // the rebuilt motion, second by second where there was live tracking
 
 function analyze(points) {
   D.A = E.analyzeAll(points);
+  D.A.all = D.A.activities; D.A.blocks0 = D.A.blocks;
+  rebuild();
+}
+// Deleting an activity does not touch the fixes (they would come back with the next sync anyway): a note says
+// "the activity at this time is not one", and everything is counted without it. The recycle bin lists the notes.
+const hideOf = a => { let best = null, bo = 0; for (const r of D.hidden) { const o = Math.max(0, Math.min(a.end, r.t1) - Math.max(a.start, r.t0)); if (o > bo) { bo = o; best = r; } } return best && bo >= 0.5 * Math.max(1, Math.min(a.end - a.start, best.t1 - best.t0)) ? best : null; };
+function rebuild() {
+  const all = D.A.all || [];
+  all.forEach(a => { a._hide = hideOf(a); });
+  D.trash = all.filter(a => a._hide && !a._hide.gone).sort((a, b) => (b._hide.at || 0) - (a._hide.at || 0));
+  D.A.activities = all.filter(a => !a._hide);
+  // on the day's timeline a deleted activity is no longer movement, just time at home or away
+  const gone = all.filter(a => a._hide);
+  D.A.blocks = !gone.length ? D.A.blocks0 : (D.A.blocks0 || []).map(b => (b.state === 'move' || b.state === 'pause') && gone.some(a => b.t0 >= a.start && b.t1 <= a.end) ? { ...b, state: b.aw ? 'away' : 'home' } : b);
   D.acts = D.A.activities.slice().sort((a, b) => b.start - a.start);
   D.byId = new Map(D.acts.map(a => [String(a.start), a]));
   computeDays();
+  recCache = null; achCache = null;
 }
+async function trashAct(a) { const rec = { id: 'hide:' + a.start, kind: 'hide', t0: a.start, t1: a.end, at: Date.now() }; await DB.put(rec); D.hidden.push(rec); rebuild(); }
+async function restoreAct(a) { const r = a._hide; if (!r) return; await DB.del(r.id); D.hidden = D.hidden.filter(x => x !== r); rebuild(); }
+async function purgeAct(a) { const r = a._hide; if (!r) return; r.gone = true; await DB.put(r); rebuild(); }
 function emptyDay(key) { return { key, dist: 0, sec: 0, walks: [], acts: [], hourly: new Array(24).fill(0), cover: new Array(24).fill(0), live: new Array(24).fill(0), maxV: 0 }; }
 function computeDays() {
   const days = new Map();
@@ -170,6 +188,7 @@ async function loadData() {
   D.places = new Map(all.filter(r => r.kind === 'place').map(r => [r.cell, r]));
   D.placeNames = new Map(all.filter(r => r.kind === 'placename').map(r => [r.key, { ...(r.name ? { name: r.name } : {}), ...(r.dog != null ? { dog: r.dog } : {}) }]));
   D.tags = all.filter(r => r.kind === 'tag');
+  D.hidden = all.filter(r => r.kind === 'hide');
   D.uplaces = all.filter(r => r.kind === 'uplace' && r.name);
   D.files = recs.filter(r => r.kind !== 'sync').map(({ pts, ...m }) => m).sort((a, b) => a.first - b.first);
   D.synced = recs.filter(r => r.kind === 'sync').map(({ pts, ...m }) => m).sort((a, b) => a.first - b.first);
@@ -521,6 +540,7 @@ const IC = {
   down: '<svg viewBox="0 0 12 12"><path d="M6 10.5 1 3h10z" fill="currentColor"/></svg>',
   flat: '<svg viewBox="0 0 12 12"><rect x="1" y="5" width="10" height="2" rx="1" fill="currentColor"/></svg>',
   edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12a1.5 1.5 0 0 0 1.5 1.5h6.4a1.5 1.5 0 0 0 1.5-1.5l.8-12M10 11v6M14 11v6"/></svg>',
   trophy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4.5v1.5A3.5 3.5 0 0 0 8 11M17 6h2.5v1.5A3.5 3.5 0 0 1 16 11M12 14v3.5M8.5 20.5h7M9.5 17.5h5"/></svg>',
   bolt: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13.5 2 5 13.5h6L10 22l9-12h-6.2z"/></svg>',
   run: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 9h5M1.5 13h4.5M3.5 17h4"/><circle cx="16" cy="5" r="2"/><path d="M9 20l3.5-4 3 2 2.5-6-3.5-2.5-4 1.5-1.5 3M15.5 12.5l3 2.5h3"/></svg>',
@@ -554,11 +574,12 @@ function render() {
   cleanup.forEach(f => { try { f(); } catch { /* ignore */ } }); cleanup = [];
   hideTip();
   const r = route();
-  const tab = r.view === 'walk' ? 'walks' : r.view;
+  const tab = r.view === 'walk' || r.view === 'trash' ? 'walks' : r.view;
   document.querySelectorAll('.tabs a').forEach(a => { if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   if (r.view === 'history') return viewHistory(r.arg);
   if (r.view === 'walks') return viewWalks();
   if (r.view === 'walk') return viewWalk(r.arg);
+  if (r.view === 'trash') return viewTrash();
   if (r.view === 'records') { viewRecords(); setTimeout(() => { if (route().view === 'records') achCelebrate(true); }, 450); return; }
   if (r.view === 'settings') return viewSettings();
   viewToday(r.arg);
@@ -767,13 +788,23 @@ function viewWalks() {
     const [y, m] = k.split('-').map(Number);
     body += `<h2 class="sec-title">${y} 年 ${m} 月<small>${list.length} 次 · ${distText(list.reduce((s, a) => s + a.distance, 0))} · ${durText(list.reduce((s, a) => s + a.movingTime, 0))}</small></h2><div class="list">${list.map(walkRow).join('')}</div>`;
   }
+  if (D.trash.length) body += `<button class="trashlink" type="button" data-go="#/trash">${IC.trash}回收站<small>${D.trash.length}</small>${IC.chev}</button>`;
   root.innerHTML = banners() + head(`${S.name} 的记录`, '运动', importBtnFn()) + body;
   root.querySelectorAll('[data-wf]').forEach(b => b.addEventListener('click', () => { walkFilter = b.dataset.wf; viewWalks(); }));
 }
 
 // ---------- view: one walk ----------
+function viewTrash() {
+  const rows = D.trash.map(a => `<div class="trashrow"><button class="walk" type="button" data-go="#/walk/${a.start}">${thumb(a)}<div style="min-width:0"><div class="n">${esc(actName(a))}</div><div class="w">${esc(mdKey(dayKey(a.start)))} ${hm(a.start)}–${hm(a.end)}${a.live ? ' · LIVE' : ''}</div><div class="m">${distHTML(a.distance)}${durHTML(a.movingTime)}</div></div></button>
+    <div class="bar"><button class="btn secondary" type="button" data-restore="${a.start}">恢复</button><button class="btn secondary danger" type="button" data-purge="${a.start}">彻底删除</button></div></div>`).join('');
+  root.innerHTML = `<button class="back" type="button" data-back="#/walks">${IC.left}运动</button>` + head('删掉的运动', '回收站') +
+    (D.trash.length ? `<p class="hint" style="margin:0 2px 12px">这里的运动不算进距离、纪录和成就。恢复后一切照旧；彻底删除后不再出现在这里，也不能恢复。</p><div class="list">${rows}</div>` : '<div class="card empty"><b>回收站是空的。</b>在运动页右上角点垃圾桶，可以删掉记错的运动。</div>');
+  const find = k => D.trash.find(a => String(a.start) === k);
+  root.querySelectorAll('[data-restore]').forEach(b => b.addEventListener('click', async () => { const a = find(b.dataset.restore); if (!a) return; await restoreAct(a); toast('已恢复'); viewTrash(); }));
+  root.querySelectorAll('[data-purge]').forEach(b => b.addEventListener('click', async () => { const a = find(b.dataset.purge); if (!a || !await confirmBox('彻底删除这条运动？之后不能恢复。')) return; await purgeAct(a); toast('已彻底删除'); viewTrash(); }));
+}
 function viewWalk(id) {
-  const a = D.byId.get(String(id));
+  const a = D.byId.get(String(id)) || D.trash.find(x => String(x.start) === String(id));
   if (!a) { root.innerHTML = `<button class="back" type="button" data-go="#/walks">${IC.left}运动</button><div class="card empty" style="margin-top:14px">找不到这条记录，可能已经删除了。</div>`; return; }
   const dense = a.live && a.denseShare > 0.5;
   const kc = E.kcal(a.distance, +S.weight);
@@ -790,7 +821,8 @@ function viewWalk(id) {
   const key = dayKey(a.start);
   const stat = (l, v, s) => `<div><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
   root.innerHTML = `<button class="back" type="button" data-back="#/today/${key}">${IC.left}返回</button>` +
-    `<header class="head"><div style="min-width:0"><div class="eyebrow">${esc(`${mdKey(key)} ${wdKey(key)} · ${hm(a.start)}–${hm(a.end)}`)}</div><h1 data-aname="${a.start}">${esc(actName(a))}</h1></div><div class="acts"><button class="icon-btn" type="button" id="renameBtn" aria-label="改名">${IC.edit}</button></div></header>` +
+    `<header class="head"><div style="min-width:0"><div class="eyebrow">${esc(`${mdKey(key)} ${wdKey(key)} · ${hm(a.start)}–${hm(a.end)}`)}</div><h1 data-aname="${a.start}">${esc(actName(a))}</h1></div><div class="acts">${a._hide ? '' : `<button class="icon-btn" type="button" id="renameBtn" aria-label="改名">${IC.edit}</button><button class="icon-btn" type="button" id="trashBtn" aria-label="删除">${IC.trash}</button>`}</div></header>` +
+    (a._hide ? `<div class="card trashnote"><span>这条运动在回收站里，不算进距离、纪录和成就。</span><button class="btn" type="button" id="restoreBtn">恢复</button></div>` : '') +
     `<p class="where" data-aplace="${a.start}">${placeLine(a)}</p><div class="marks" data-marks="${a.start}">${marksLine(a)}</div>` +
     `<span class="pill ${dense ? '' : 'warn'}"><i></i>${dense ? `LIVE · 约 ${Math.round(a.denseMedianDt)} 秒一个点` : `常规定位 · 约 ${Math.round(a.medianDt / 60)} 分钟一个点`}</span>
     ${recBadges(a)}<p class="lede">${esc(lede)}</p>
@@ -808,7 +840,11 @@ function viewWalk(id) {
       <div class="legend">${E.ZONES.map((z, i) => `<span><i class="line" style="background:${ZC[i]}"></i>${z.name}</span>`).join('')}${a.vehicleTime ? '<span><i class="line" style="background:var(--veh)"></i>乘车</span>' : ''}</div></section>
     <section class="card"><h2>步态分布</h2><p class="hint">各速度区间累计的时间（${spU()}）</p>${zonesHTML(a)}</section>
     <section class="card"><h2>分段</h2><p class="hint">每 ${a.splitLen >= 1000 ? a.splitLen / 1000 + ' km' : a.splitLen + ' m'} 一段，用时包含停顿</p>${splitsHTML(a)}</section>`;
-  $('#renameBtn').addEventListener('click', () => renameBox(a));
+  if (a._hide) { $('#restoreBtn').addEventListener('click', async () => { await restoreAct(a); toast('已恢复'); viewWalk(id); }); }
+  else {
+    $('#renameBtn').addEventListener('click', () => renameBox(a));
+    $('#trashBtn').addEventListener('click', async () => { if (!await confirmBox('删掉这条运动？会移到回收站，可以再恢复。')) return; await trashAct(a); toast('已移到回收站'); location.hash = '#/walks'; });
+  }
   const again = () => { const y = scrollY; viewWalk(id); scrollTo(0, y); };
   root.querySelector('[data-aplace]').addEventListener('click', e => { if (e.target.closest('[data-place-edit]')) placeBox(a, again); });
   root.querySelector('[data-marks]').addEventListener('click', e => { const b = e.target.closest('[data-mark]'); if (b) toggleMark(a, b.dataset.mark).then(again); });
@@ -1282,7 +1318,7 @@ function awardSheet(o) {
 const ACH_CATS = [['dist', '距离'], ['speed', '速度'], ['sprint', '冲刺'], ['habit', '坚持'], ['time', '时光'], ['explore', '探索'], ['fun', '趣味']];
 const ACH_LEVELS = [[0, '新手小狗'], [120, '小区新秀'], [300, '草地常客'], [550, '追风少年'], [850, '公园明星'], [1200, '飞毛腿'], [1600, '运动健将'], [2050, '街区传说'], [2550, '追风大师'], [3100, '草地之王'], [3700, '闪电化身'], [4350, '不知疲倦'], [5050, '传奇'], [5800, '汪界传奇'], [6600, '万狗之王']];
 const KEY_ACH = 'mio.ach.seen.v1';
-const APP_VERSION = 42;   // keep in step with VERSION in sw.js
+const APP_VERSION = 43;   // keep in step with VERSION in sw.js
 let achCache = null;
 function achievements() {
   const sig = [S.speedUnit, S.goalKm, S.goalMin, S.goalWalks, D.places.size].join('|');
@@ -1683,7 +1719,7 @@ async function restore(file, text) {
     let n = 0;
     for (const r of j.files) {
       if (r && r.id && Array.isArray(r.pts)) { await DB.put(r); n++; }
-      else if (r && r.id && (r.kind === 'name' || r.kind === 'health' || r.kind === 'placename' || r.kind === 'tag' || r.kind === 'uplace')) await DB.put(r);
+      else if (r && r.id && (r.kind === 'name' || r.kind === 'health' || r.kind === 'placename' || r.kind === 'tag' || r.kind === 'uplace' || r.kind === 'hide')) await DB.put(r);
     }
     if (j.settings && typeof j.settings === 'object') { const keep = S.gkey, tok = S.ghToken; S = { ...DEFAULTS, ...S, ...j.settings, gkey: keep, ghToken: tok }; saveSettings(); resetTz(); }
     await loadData(); render(); toast(`已恢复 ${n} 个文件`);

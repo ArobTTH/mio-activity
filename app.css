@@ -443,3 +443,14 @@ dialog.awardsheet { max-height: 88vh; overflow-y: auto; }
 .mark { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line-2); border-radius: 999px; background: none; color: var(--ink-2); font: inherit; font-size: 14px; padding: 5px 12px 5px 9px; -webkit-tap-highlight-color: transparent; }
 .mark svg { width: 15px; height: 15px; }
 .mark[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink, #fff); font-weight: 600; }
+.trashlink { display: flex; align-items: center; gap: 8px; width: 100%; margin: 18px 0 4px; border: 0; border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); color: var(--ink-2); font: inherit; font-size: 15px; padding: 12px 14px; }
+.trashlink svg { width: 18px; height: 18px; flex: none; }
+.trashlink small { margin-right: auto; color: var(--muted); font-size: 13px; }
+.trashrow { background: var(--surface); border-radius: 18px; box-shadow: var(--shadow); margin-bottom: 12px; overflow: hidden; }
+.trashrow .walk { box-shadow: none; margin: 0; border-radius: 0; background: none; opacity: .75; }
+.trashrow .bar { display: flex; gap: 8px; padding: 0 14px 14px; }
+.trashrow .bar .btn { flex: 1; }
+.btn.danger { color: #c0392b; }
+.trashnote { display: flex; align-items: center; gap: 12px; font-size: 14px; color: var(--ink-2); }
+.trashnote span { flex: 1; }
+.head .acts { display: flex; gap: 8px; }
