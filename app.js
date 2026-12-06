@@ -1075,11 +1075,8 @@ function dial24(walks) {
 }
 
 // ---------- medals ----------
-// One badge system. Achievements are six-sided, personal records round; everything else is shared: a flat
-// enamel face in the series colour sitting on a darker lip, a keyline, one bold white pictogram, a dot per
-// tier, and the number on a white plate at the bottom. Plain SVG shapes and text only, so Safari and Chrome
-// draw the same thing.
-const TONE = {   // a → b: the face, top to bottom; d: the lip; ink: lettering on the plate
+// Colours and pictograms of the medals. tools/medal-gen.js reads this part to render the pictures in medals/.
+const TONE = {   // b: the enamel (also used for progress bars); a, d, ink: lighter, darker, darkest of the same hue
   graphite: { a: '#ffcf5c', b: '#f6aa12', d: '#c9830a', ink: '#6b3f00' },     // gold
   oxblood: { a: '#ff8f7a', b: '#f05d47', d: '#c63f2b', ink: '#6e1a0e' },      // coral
   terracotta: { a: '#ffa862', b: '#f5822c', d: '#ca5f11', ink: '#6a2e05' },   // orange
@@ -1114,7 +1111,6 @@ const GLY_OF = { speed: 'bolt', sprint: 'dash', many: 'bolt', run: 'paw', far: '
   dist: 'route', week: 'bars', month: 'bars', vmax: 'bolt', fast: 'dash', rb: 'trophy', spr: 'bolt', sprlen: 'dash', sprn: 'bolt', sprdist: 'route',
   days: 'cal', walks: 'paw', hours: 'clock', perfect: 'rings', goal: 'flag', fullweek: 'check', early: 'sun', night: 'moon', triple: 'paw', weekend: 'cal',
   park: 'paw', places: 'pin', away: 'mount', zoom: 'loop', combo: 'dash', quick: 'bolt', zen: 'paw', midnight: 'moon', allday: 'sun' };
-let medalN = 0;
 const hsl = (h, s, l) => `hsl(${h} ${s}% ${l}%)`;
 const toneColor = (key, tone) => (TONE[tone] || TONE[TONE_OF[key]] || TONE.graphite).b;
 // a polygon with rounded corners, as a path that starts next to its first corner
@@ -1127,37 +1123,30 @@ function rpoly(P, r) {
   return d + 'Z';
 }
 const hexPts = (cx, cy, R) => Array.from({ length: 6 }, (_, k) => { const a = (-90 + 60 * k) * Math.PI / 180; return [cx + R * Math.cos(a), cy + R * Math.sin(a)]; });
-const HEX = rpoly(hexPts(60, 59, 57), 12), HEX_IN = rpoly(hexPts(60, 59, 47.5), 9.5);
+// The medals are pictures: each was rendered once from a height map with real lighting (polished metal rim,
+// glazed enamel over engraved rays, embossed pictogram, a blank plate) by tools/medal-gen.js, which reads the
+// colours and pictograms above. Here only what changes is drawn on top: the number on the plate, the tier
+// dots, and the progress around a medal not yet earned. Being pictures, they look the same in every browser.
+const MEDAL_RING = { hex: rpoly(hexPts(60, 55.3, 56.6), 11.5) };
 function medal(o, size) {
-  const id = 'c' + (++medalN), L = o.locked, key = o.hue || 'speed', T = TONE[o.tone] || TONE[TONE_OF[key]] || TONE.graphite, round = !!o.record;
-  const c = L ? { d: 'var(--lk-lip)', ink: 'var(--lk-ink)', gl: 'var(--lk-glyph)', plate: 'var(--lk-plate)', face: 'var(--lk-face)' } : { ...T, gl: '#fff', plate: '#fff', face: `url(#${id}f)` };
-  const shape = (extra, dy) => round ? `<circle cx="60" cy="${59 + (dy || 0)}" r="52.5" ${extra}/>` : `<path d="${HEX}"${dy ? ` transform="translate(0 ${dy})"` : ''} ${extra}/>`;
+  const L = o.locked, key = o.hue || 'speed', round = !!o.record;
+  const src = `medals/${o.secret ? 'secret' : (round ? 'r-' : '') + key}${L ? '-l' : ''}.webp`;
   const sans = `font-family:-apple-system,'SF Pro Display','Helvetica Neue','Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',Arial,sans-serif`;
-  // the plate: number, then the unit small
+  // the number, then the unit small; shrunk if it would not fit the plate
   const vs = String(o.val), unit = o.unit ? String(o.unit) : '';
   const cw = (s, f) => [...s].reduce((w, ch) => w + (/[.:,]/.test(ch) ? .3 : /[\/ ]/.test(ch) ? .38 : ch.charCodeAt(0) > 255 ? 1 : .58) * f, 0);
-  const pw = Math.max(44, cw(vs, 15) + (unit ? cw(unit, 9.5) + 2.5 : 0) + 20), px = 60 - pw / 2;
-  const tiers = o.tiers > 1 ? o.tiers : 0, gy = tiers ? 46.5 : 51;   // centre of the pictogram
-  const glyph = col => o.secret ? `<text x="60" y="${gy + 16}" text-anchor="middle" font-size="46" style="${sans};font-weight:600;fill:${col}">?</text>`
-    : `<g transform="translate(${60 - 23} ${gy - 23}) scale(1.9167)" style="color:${col};fill:${col}">${GLY[GLY_OF[key]] || GLY.star}</g>`;
-  const dots = tiers ? Array.from({ length: tiers }, (_, i) => `<circle cx="${(60 + (i - (tiers - 1) / 2) * 6.4).toFixed(1)}" cy="82.5" r="1.95" style="fill:${c.gl}" opacity="${i < (o.tier || 0) ? 1 : .34}"/>`).join('') : '';
-  const p = Math.max(2, Math.min(100, (o.prog || 0) * 100)).toFixed(1);
-  return `<svg class="medal" viewBox="0 0 120 130" width="${size}" height="${Math.round(size * 130 / 120)}" aria-hidden="true">
-<defs>${L ? '' : `<linearGradient id="${id}f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:${T.a}"/><stop offset="1" style="stop-color:${T.b}"/></linearGradient>
-<radialGradient id="${id}g" cx=".5" cy=".5" r=".5"><stop offset="0" style="stop-color:${T.d}" stop-opacity=".42"/><stop offset="1" style="stop-color:${T.d}" stop-opacity="0"/></radialGradient>`}
-<clipPath id="${id}k">${shape('')}</clipPath></defs>
-${L ? '' : `<ellipse cx="60" cy="123.5" rx="36" ry="5.5" fill="url(#${id}g)"/>`}
-${shape(`style="fill:${c.d}"`, 3.6)}
-${shape(`style="fill:${c.face}"`)}
-${L ? '' : `<path d="M-10 70 78-10h30L-10 100Z" fill="#fff" opacity=".13" clip-path="url(#${id}k)"/>`}
-${round ? `<circle cx="60" cy="59" r="44.5" fill="none" style="stroke:${c.gl}" stroke-opacity="${L ? .55 : .4}" stroke-width="1.5"/>` : `<path d="${HEX_IN}" fill="none" style="stroke:${c.gl}" stroke-opacity="${L ? .55 : .4}" stroke-width="1.5"/>`}
-${L ? '' : `<g opacity=".5" transform="translate(0 2)">${glyph(T.d)}</g>`}
-${glyph(c.gl)}
-${dots}
-${L && o.prog != null ? shape(`fill="none" pathLength="100" stroke-dasharray="${p} 100" stroke-width="3.4" stroke-linecap="round" style="stroke:${T.b}"${round ? ' transform="rotate(-90 60 59)"' : ''}`) : ''}
-<rect x="${px.toFixed(1)}" y="98.6" width="${pw.toFixed(1)}" height="20" rx="10" style="fill:${c.d}"/>
-<rect x="${px.toFixed(1)}" y="96" width="${pw.toFixed(1)}" height="20" rx="10" style="fill:${c.plate}"/>
-<text x="60" y="111.2" text-anchor="middle" style="${sans};fill:${c.ink}"><tspan font-size="15" style="font-weight:600" letter-spacing="-.2">${esc(vs)}</tspan>${unit ? `<tspan font-size="9.5" dx="2.5" style="font-weight:600">${esc(unit)}</tspan>` : ''}</text>
+  const want = cw(vs, 13.5) + (unit ? cw(unit, 8) + 2 : 0), k = Math.min(1, 43 / want), fs = 13.5 * k, fu = 8 * k;
+  const ink = L ? 'var(--lk-ink)' : '#2c3037';
+  const text = (dy, fill, op) => `<text x="60" y="${(101 + fs * .36 + dy).toFixed(1)}" text-anchor="middle" style="${sans};fill:${fill}" opacity="${op}"><tspan font-size="${fs.toFixed(1)}" style="font-weight:600" letter-spacing="-.2">${esc(vs)}</tspan>${unit ? `<tspan font-size="${fu.toFixed(1)}" dx="2" style="font-weight:600">${esc(unit)}</tspan>` : ''}</text>`;
+  const tiers = !round && o.tiers > 1 ? o.tiers : 0;
+  const dots = tiers ? Array.from({ length: tiers }, (_, i) => `<circle cx="${(60 + (i - (tiers - 1) / 2) * 5.6).toFixed(1)}" cy="82.8" r="1.7" fill="#fff" opacity="${L ? .5 : i < (o.tier || 0) ? .96 : .36}"/>`).join('') : '';
+  const p = Math.max(2, Math.min(100, (o.prog || 0) * 100)).toFixed(1), ring = `fill="none" pathLength="100" stroke-width="2.6" stroke-linecap="round"`;
+  const prog = L && o.prog != null ? (round
+    ? `<circle cx="60" cy="55.3" r="52.6" ${ring} stroke-dasharray="${p} 100" transform="rotate(-90 60 55.3)" style="stroke:${toneColor(key, o.tone)}"/>`
+    : `<path d="${MEDAL_RING.hex}" ${ring} stroke-dasharray="${p} 100" style="stroke:${toneColor(key, o.tone)}"/>`) : '';
+  return `<svg class="medal" viewBox="0 0 120 120" width="${size}" height="${size}" aria-hidden="true">
+${prog}<image href="${src}" x="0" y="0" width="120" height="120"${L ? ' style="opacity:var(--lk-op)"' : ''}/>
+${dots}${L ? '' : text(.7, '#fff', .8)}${text(0, ink, 1)}
 </svg>`;
 }
 // drag a medal in the detail sheet to turn it a little
@@ -1170,7 +1159,7 @@ function spinnable(el) {
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
 }
 const dateEn = t => { const d = LD(t); return `${d.getUTCFullYear()} · ${pad(d.getUTCMonth() + 1)} · ${pad(d.getUTCDate())}`; };
-const awardTile = o => `<button class="award${o.locked ? ' locked' : ''}" type="button" data-award="${o.id}"${o.cat ? ` data-cat="${o.cat}"` : ''}>${medal(o, 110)}<b>${esc(o.title)}</b><small>${o.isNew ? '<em>新</em>' : ''}${o.tileSub}</small>${o.locked && o.prog != null ? `<span class="pbar"><i style="width:${(Math.max(.03, Math.min(1, o.prog)) * 100).toFixed(0)}%"></i></span>` : ''}</button>`;
+const awardTile = o => `<button class="award${o.locked ? ' locked' : ''}" type="button" data-award="${o.id}"${o.cat ? ` data-cat="${o.cat}"` : ''}>${medal(o, 116)}<b>${esc(o.title)}</b><small>${o.isNew ? '<em>新</em>' : ''}${o.tileSub}</small>${o.locked && o.prog != null ? `<span class="pbar"><i style="width:${(Math.max(.03, Math.min(1, o.prog)) * 100).toFixed(0)}%"></i></span>` : ''}</button>`;
 function awardSheet(o) {
   const d = document.createElement('dialog');
   d.className = 'awardsheet';
@@ -1192,7 +1181,7 @@ function awardSheet(o) {
 const ACH_CATS = [['dist', '距离'], ['speed', '速度'], ['sprint', '冲刺'], ['habit', '坚持'], ['time', '时光'], ['explore', '探索'], ['fun', '趣味']];
 const ACH_LEVELS = [[0, '新手小狗'], [120, '小区新秀'], [300, '草地常客'], [550, '追风少年'], [850, '公园明星'], [1200, '飞毛腿'], [1600, '运动健将'], [2050, '街区传说'], [2550, '追风大师'], [3100, '草地之王'], [3700, '闪电化身'], [4350, '不知疲倦'], [5050, '传奇'], [5800, '汪界传奇'], [6600, '万狗之王']];
 const KEY_ACH = 'mio.ach.seen.v1';
-const APP_VERSION = 33;   // keep in step with VERSION in sw.js
+const APP_VERSION = 34;   // keep in step with VERSION in sw.js
 let achCache = null;
 function achievements() {
   const sig = [S.speedUnit, S.goalKm, S.goalMin, S.goalWalks, D.places.size].join('|');
