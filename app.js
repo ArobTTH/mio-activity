@@ -12,7 +12,7 @@ const standalone = navigator.standalone === true || matchMedia('(display-mode: s
 // ---------- settings ----------
 const KEY_S = 'mio.settings.v1';
 const DEFAULTS = { name: 'Mio', weight: '', goalKm: 2, goalMin: 60, goalWalks: 2, tz: '', mapProvider: 'esri', gkey: '', base: 'map', hideA2HS: false, ghRepo: 'ArobTTH/mio-data', ghToken: '', lastSync: 0, placeLookup: true, speedUnit: 'kmh' };
-const KEY_SHA = 'mio.sync.shas.v1';
+const KEY_SHA = 'mio.sync.shas.v2'; // v2: fixes are stored with the collar's accuracy rating, so every day is fetched once more
 const ls = {
   get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } },
@@ -61,8 +61,8 @@ const DB = (() => {
     clear: () => db ? run('readwrite', st => st.clear()) : (mem.clear(), Promise.resolve()),
   };
 })();
-const pack = pts => pts.map(p => [p.t, +p.lat.toFixed(6), +p.lon.toFixed(6), p.ele == null ? null : Math.round(p.ele * 10) / 10, p.spd]);
-const unpack = a => a.map(r => ({ t: r[0], lat: r[1], lon: r[2], ele: r[3], spd: r[4] }));
+const pack = pts => pts.map(p => [p.t, +p.lat.toFixed(6), +p.lon.toFixed(6), p.ele == null ? null : Math.round(p.ele * 10) / 10, p.spd, p.acc ?? null]);
+const unpack = a => a.map(r => ({ t: r[0], lat: r[1], lon: r[2], ele: r[3], spd: r[4], acc: r[5] ?? null }));
 
 // ---------- time (tz offsets cached per hour; all "local" math uses UTC getters on shifted dates) ----------
 const sysTz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } })();
@@ -206,7 +206,7 @@ async function pullSync({ quiet = true } = {}) {
         const blob = await ghApi(`/repos/${S.ghRepo}/git/blobs/${e.sha}`);
         const j = JSON.parse(b64text(blob.content));
         if (e.path.startsWith('days/')) {
-          const pts = (j.points || []).filter(p => Array.isArray(p) && p.length >= 3).map(p => [p[0], p[1], p[2], p[3] ?? null, p[4] ?? null]);
+          const pts = (j.points || []).filter(p => Array.isArray(p) && p.length >= 3).map(p => [p[0], p[1], p[2], p[3] ?? null, p[4] ?? null, p[5] ?? null]);
           if (pts.length) { await DB.put({ id: 'sync:' + j.day, kind: 'sync', name: 'Tractive ' + j.day, added: Date.now(), count: pts.length, creator: 'Tractive 自动同步', first: pts[0][0], last: pts[pts.length - 1][0], pts }); days++; }
         } else {
           await DB.put({ id: 'health:' + j.day, kind: 'health', day: j.day, fetched: j.fetched, data: j.data });
@@ -700,7 +700,7 @@ function viewWalk(id) {
       ${stat('海拔变化', a.elev ? `+${Math.round(a.elev.gain)}<span class="u">m</span>` : '—', a.elev ? 'GPS 估算，误差大' : '没有海拔数据')}
     </div></section>
     <section class="card" style="padding:8px"><div class="map" id="wMap"></div></section>
-    <section class="card"><h2>速度</h2><p class="hint">曲线经过平滑，冲刺的尖峰会被削低；圆点是实测最快的 4 秒。手指在图上左右滑动，地图上会标出 ${esc(S.name)} 当时的位置</p><div class="chart" id="speed"></div><div class="readout" id="speedRO">&nbsp;</div>
+    <section class="card"><h2>速度</h2><p class="hint">项圈测的瞬时速度，用 GPS 位移校正，不做平滑。时间长的运动里，粗线是平均速度，细线是当时最快的一刻。圆点是最高速度（最快的 4 秒），瞬间的尖峰会比它高。左右滑动可以在地图上看 ${esc(S.name)} 当时的位置</p><div class="chart" id="speed"></div><div class="readout" id="speedRO">&nbsp;</div>
       <div class="legend">${E.ZONES.map((z, i) => `<span><i class="line" style="background:${ZC[i]}"></i>${z.name}</span>`).join('')}${a.vehicleTime ? '<span><i class="line" style="background:var(--veh)"></i>乘车</span>' : ''}</div></section>
     <section class="card"><h2>步态分布</h2><p class="hint">各速度区间累计的时间（${spU()}）</p>${zonesHTML(a)}</section>
     <section class="card"><h2>分段</h2><p class="hint">每 ${a.splitLen >= 1000 ? a.splitLen / 1000 + ' km' : a.splitLen + ' m'} 一段，用时包含停顿</p>${splitsHTML(a)}</section>`;
@@ -724,11 +724,15 @@ function drawSpeed(a, onHover) {
   const el = $('#speed'); if (!el) return;
   const W = Math.max(280, el.clientWidth), H = 200, pl = 30, pr = 34, pt = 20, pb = 24;
   const s = a.samples, t0 = s[0].t, t1 = s[s.length - 1].t, K = SPK();
-  const vmax = Math.max(5, niceMax(Math.max(a.maxV, ...s.filter(q => !q.vehicle).map(q => q.v)) * K * 1.1));
+  // the curve: every sample, plus the value halfway to the previous one where the engine worked it out
+  const cp = [];
+  s.forEach((q, i) => { if (i && q.vmid != null && !q.vehicle && !s[i - 1].vehicle) cp.push({ t: (s[i - 1].t + q.t) / 2, v: q.vmid, q }); cp.push({ t: q.t, v: q.vehicle ? 0 : q.v, q, node: true }); });
+  const top = Math.max(a.maxV, ...cp.map(c => c.v)) * K * 1.06;
+  const vmax = [5, 10, 15, 20, 25, 30, 40, 50, 60, 80].find(x => x >= top) || niceMax(top);
   const X = t => pl + (t - t0) / Math.max(1, t1 - t0) * (W - pl - pr);
   const Y = v => pt + (1 - Math.min(v * K, vmax) / vmax) * (H - pt - pb);
   let g = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="速度曲线"><g class="axis">`;
-  const ts = vmax <= 6 ? 1 : vmax <= 12 ? 2 : vmax <= 25 ? 5 : 10;
+  const ts = vmax <= 6 ? 1 : vmax <= 12 ? 2 : vmax <= 30 ? 5 : 10;
   for (let v = 0; v <= vmax + 1e-6; v += ts) { const y = Y(v / K); g += `<line x1="${pl}" x2="${W - pr}" y1="${y}" y2="${y}" class="${v ? 'gridl' : 'basel'}"/><text x="${pl - 5}" y="${y + 4}" text-anchor="end">${v}</text>`; }
   g += `<text x="${pl - 5}" y="9" text-anchor="end" style="font-size:10px">${spU()}</text>`;
   E.ZONES.forEach((z, i) => {
@@ -740,19 +744,42 @@ function drawSpeed(a, onHover) {
   const xs = [60, 120, 300, 600, 900, 1800, 3600, 7200].find(q => dur / q <= Math.max(2, (W - pl) / 80)) || 7200;
   for (let t = Math.ceil(t0 / (xs * 1000)) * xs * 1000; t <= t1; t += xs * 1000) { const x = X(t); if (x < pl + 14 || x > W - pr - 14) continue; g += `<text x="${x}" y="${H - 6}" text-anchor="middle">${hm(t)}</text>`; }
   g += `</g>`;
-  let area = `M${X(t0)} ${Y(0)}`; for (const q of s) area += `L${X(q.t).toFixed(1)} ${Y(q.vehicle ? 0 : q.v).toFixed(1)}`; area += `L${X(t1)} ${Y(0)}Z`;
-  g += `<path d="${area}" style="fill:var(--r-walk);fill-opacity:.08"/>`;
-  let run = '', cls = null;
-  const flush = () => { if (run && cls) { const [z, sp] = cls.split('|'); g += `<path d="${run}" fill="none" style="stroke:${zoneColor(+z)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"${sp === 's' ? ' stroke-dasharray="3 4"' : ''}/>`; } };
-  for (let i = 1; i < s.length; i++) {
-    const q = s[i], p = s[i - 1], c = `${q.vehicle ? -2 : Math.max(0, q.zone)}|${q.dense ? 'd' : 's'}`;
-    if (q.zone === -1) { flush(); run = ''; cls = null; continue; }
-    if (c !== cls) { flush(); run = `M${X(p.t).toFixed(1)} ${Y(p.vehicle ? 0 : p.v).toFixed(1)}`; cls = c; }
-    run += `L${X(q.t).toFixed(1)} ${Y(q.vehicle ? 0 : q.v).toFixed(1)}`;
+  // More samples than the screen has room for: one column per 2 px. The line is the average speed in the column
+  // (distance over time, so nothing is lost), and the pale band behind it reaches up to the fastest moment in it.
+  const zoneOfV = v => { let z = 0; E.ZONES.forEach((zz, i) => { if (i && v >= zz.min) z = i; }); return z; };
+  const cols = Math.max(20, Math.floor((W - pl - pr) / 2)), binned = cp.length > cols * 1.5;
+  let ln = [];   // {x, v, hi, z, dense} or null where there is no data
+  if (!binned) {
+    cp.forEach((c, i) => { if (c.q.zone === -1 && c.node) { ln.push(null); if (i + 1 < cp.length) ln.push({ x: X(c.t), v: c.v, hi: c.v, z: 0, dense: c.q.dense, start: true }); return; } ln.push({ x: X(c.t), v: c.v, hi: c.v, z: c.q.vehicle ? -2 : Math.max(0, c.q.zone), dense: c.q.dense }); });
+  } else {
+    const bins = Array.from({ length: cols }, () => []);
+    for (const c of cp) bins[Math.min(cols - 1, Math.floor((c.t - t0) / Math.max(1, t1 - t0) * cols))].push(c);
+    // a silence (no fixes for a long time) leaves its columns empty; shorter empty stretches are bridged by the line
+    const silent = new Array(cols).fill(false);
+    s.forEach((q, i) => { if (i && q.zone === -1) { const b0 = Math.floor((s[i - 1].t - t0) / Math.max(1, t1 - t0) * cols) + 1, b1 = Math.floor((q.t - t0) / Math.max(1, t1 - t0) * cols); for (let b = b0; b < b1; b++) silent[b] = true; } });
+    bins.forEach((b, k) => {
+      if (!b.length) { if (silent[k]) ln.push(null); return; }
+      const veh = b.filter(c => c.q.vehicle).length > b.length / 2, v = b.reduce((x, c) => x + c.v, 0) / b.length;
+      ln.push({ x: pl + (k + .5) / cols * (W - pl - pr), v, hi: Math.max(...b.map(c => c.v)), z: veh ? -2 : zoneOfV(v), dense: b.some(c => c.q.dense) });
+    });
   }
-  flush();
-  // the curve is smoothed; the dot marks the measured top speed, which can sit above it
-  if (a.maxAt) { const x = X(a.maxAt), y = Y(a.maxV); g += `<circle cx="${x}" cy="${y}" r="4" style="fill:var(--ink);stroke:var(--surface)" stroke-width="2"/><text x="${Math.min(W - pr - 52, x + 7)}" y="${Math.max(pt + 2, y - 7)}" style="fill:var(--ink-2);font-size:11px">最高 ${spd(a.maxV)}</text>`; }
+  const segs = []; { let cur = []; for (const q of ln) { if (!q) { if (cur.length > 1) segs.push(cur); cur = []; } else cur.push(q); } if (cur.length > 1) segs.push(cur); }
+  const f1 = x => x.toFixed(1);
+  for (const sg of segs) {
+    const base = `L${f1(sg[sg.length - 1].x)} ${Y(0)}L${f1(sg[0].x)} ${Y(0)}Z`;
+    if (binned) { const hi = `M${sg.map(q => `${f1(q.x)} ${f1(Y(q.hi))}`).join('L')}`; g += `<path d="${hi}${base}" style="fill:var(--r-walk);fill-opacity:.13"/><path d="${hi}" fill="none" style="stroke:var(--r-walk);stroke-opacity:.45" stroke-width="1" stroke-linejoin="round"/>`; }
+    g += `<path d="M${sg.map(q => `${f1(q.x)} ${f1(Y(q.v))}`).join('L')}${base}" style="fill:var(--r-walk);fill-opacity:${binned ? .1 : .08}"/>`;
+    let run = '', cls = null;
+    const flush = () => { if (run && cls) { const [z, sp] = cls.split('|'); g += `<path d="${run}" fill="none" style="stroke:${zoneColor(+z)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"${sp === 's' ? ' stroke-dasharray="3 4"' : ''}/>`; } };
+    for (let i = 1; i < sg.length; i++) {
+      const q = sg[i], p = sg[i - 1], c = `${q.z}|${q.dense ? 'd' : 's'}`;
+      if (c !== cls) { flush(); run = `M${f1(p.x)} ${f1(Y(p.v))}`; cls = c; }
+      run += `L${f1(q.x)} ${f1(Y(q.v))}`;
+    }
+    flush();
+  }
+  // the dot marks the top speed as the app counts it: the fastest 4 s that both the fixes and the readings confirm
+  if (a.maxAt) { const x = X(a.maxAt), y = Y(a.maxV); g += `<circle cx="${x}" cy="${y}" r="4" style="fill:var(--ink);stroke:var(--surface)" stroke-width="2"/><text x="${Math.min(W - pr - 52, x + 7)}" y="${Math.max(pt + 2, y - 7)}" style="fill:var(--ink-2);font-size:11px;paint-order:stroke;stroke:var(--surface);stroke-width:3px;stroke-linejoin:round">最高 ${spd(a.maxV)}</text>`; }
   g += `<line id="sX" y1="${pt}" y2="${H - pb}" style="display:none;stroke:var(--ink-2)" stroke-width="1"/><circle id="sDot" r="4.5" style="display:none;fill:var(--ink);stroke:var(--surface)" stroke-width="2"/>`;
   g += `<rect id="sHit" x="${pl}" y="0" width="${W - pl - pr}" height="${H}" fill="transparent"/></svg>`;
   el.innerHTML = g;

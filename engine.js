@@ -12,7 +12,16 @@ const Engine = (() => {
     vehicleV: 9, vehicleSustain: 30, vehicleHard: 20, sparseVehicleV: 6,
     vehicleTail: 1.0,     // m/s: a drive keeps going (speeding up / slowing down) while faster than this
     roadStop: 180,        // s: a stop between two drives shorter than this is traffic, not an outing
+    fuseNoise: 0.45,      // m: how far two fixes of a dog standing still typically lie apart (position jitter)
+    fuseRest: 1.5,        // m: ...and how far at most, when the collar reads zero at both ends
+    fuseSpike: 1.2,       // a lone high reading may claim this much more ground than the fixes show
+    fuseShare: 0.5,       // how far adjacent steps that disagree in opposite directions cancel (a position that lagged, then caught up)
+    fuseCurve: 1.1,       // the path a dog runs is about this much longer than the straight line between two fixes
+    fuseDip: 0.6,         // how far to believe a step shorter than the readings say (the dog slowed down in between, or turned)
+    fuseAcc: 4,           // m/s²: a step that would need more acceleration than this is a position jump
+    fuseBadFix: 10,       // m: fixes the collar itself rates worse than this say nothing about distance
     roadMove: 120,        // s: a stop between two drives with less walking than this (red light, drive-thru) is not an outing
+    roadShort: 600, roadDist: 100,   // ...nor is one shorter than roadShort s on which the dog covered less than roadDist m
     sparseJitter: 35,     // m: sparse steps shorter than this are GPS drift
     anchor: 2,            // m: dense-track hysteresis against jitter
     pauseMin: 10,         // s
@@ -168,6 +177,59 @@ const Engine = (() => {
     for (let k = 1; k < steps.length; k++) if (steps[k - 1].drive && tail(steps[k])) steps[k].vehicle = steps[k].drive = true;
     for (let k = steps.length - 2; k >= 0; k--) if (steps[k + 1].drive && tail(steps[k])) steps[k].vehicle = steps[k].drive = true;
 
+    // ---- speed, fused from the two things the collar measures ----
+    // Every fix carries the collar's own speed reading (Doppler: instantaneous, untouched by position error), and
+    // every step has the straight-line distance between two fixes (an average, untouched by a shaking collar).
+    // The curve goes through the readings; inside a step it bulges or dips, along the smoothest curve that can (a
+    // parabola), until its average agrees with the distance covered. GPS error is removed where it arises instead
+    // of by blurring everything: position jitter is subtracted from the step length, a step no dog could have run
+    // is a position jump and is ignored, and a reading that the ground covered around it cannot support is the
+    // collar shaking and is capped. Without readings (older GPX files) the smoothed speed above is kept.
+    const rdOf = p => p.spd != null && isFinite(p.spd) && p.spd >= 0 ? p.spd : null;
+    const fused = denseDts.length > 0 && pts.filter(p => rdOf(p) != null).length >= n * 0.5;
+    const vf = v.map((x, i) => isFinite(x) ? x : (steps[i - 1] || steps[i] || { v: 0 }).v);
+    for (const s of steps) { s.vf = s.v; s.vmid = null; }
+    if (fused) {
+      const K = CFG.fuseCurve;
+      const rawD = k => Math.hypot(raw[k + 1].x - raw[k].x, raw[k + 1].y - raw[k].y);   // step k joins fix k and k + 1
+      const dn = k => k >= 0 && k < steps.length && steps[k].dense;
+      const clear = (d, noise) => Math.sqrt(Math.max(0, d * d - noise * noise));
+      // the curve's value at each fix: the reading (or, where one is missing, what the two steps around it say)
+      const rd = pts.map(rdOf);
+      for (let i = 0; i < n; i++) {
+        const ks = [i - 1, i].filter(dn);
+        if (!ks.length) continue;
+        vf[i] = rd[i] != null ? rd[i] : K * ks.reduce((a, k) => a + clear(rawD(k), CFG.fuseNoise), 0) / ks.reduce((a, k) => a + steps[k].dt, 0);
+      }
+      // a lone high reading has to be backed by ground covered around it; otherwise it is the collar swinging
+      if (CFG.fuseSpike) for (let i = 1; i < n - 1; i++) {
+        if (!dn(i - 1) || !dn(i) || rd[i] == null || rd[i - 1] == null || rd[i + 1] == null) continue;
+        const a = rd[i - 1], b = rd[i + 1], r = rd[i], dl = steps[i - 1].dt, dr = steps[i].dt;
+        if (r < 2 || r < 1.5 * Math.max(a, b)) continue;
+        const room = CFG.fuseSpike * K * (rawD(i - 1) + rawD(i)) + 1;
+        if ((a + r) / 2 * dl + (r + b) / 2 * dr > room) vf[i] = Math.max(a, b, (2 * room - a * dl - b * dr) / (dl + dr));
+      }
+      // how much farther (+) or less far (-) the dog got on each step than a straight line between the two readings says
+      const ex = steps.map((s, k) => {
+        if (!s.dense) return null;
+        const a = vf[k], b = vf[k + 1], d = rawD(k);
+        const vp = (a + b + CFG.fuseAcc * s.dt) / 2, most = (2 * vp * vp - a * a - b * b) / (2 * CFG.fuseAcc);   // farthest a dog gets
+        if (d > most || pts[k].acc >= CFG.fuseBadFix || pts[k + 1].acc >= CFG.fuseBadFix) return 0;
+        return K * clear(d, a <= 0.15 && b <= 0.15 ? CFG.fuseRest : CFG.fuseNoise) - (a + b) / 2 * s.dt;
+      });
+      steps.forEach((s, k) => {
+        if (!s.dense) return;
+        // a fix logged a moment early or late makes one step too long and the next too short: let neighbours cancel
+        let e = ex[k];
+        const l = ex[k - 1] || 0, r = ex[k + 1] || 0;
+        e = e > 0 ? Math.max(0, e + CFG.fuseShare * (Math.min(0, l) + Math.min(0, r)) / 2) : Math.min(0, e + CFG.fuseShare * (Math.max(0, l) + Math.max(0, r)) / 2);
+        let D = e / s.dt;
+        if (D < 0) D *= CFG.fuseDip;
+        const trap = (vf[k] + vf[k + 1]) / 2;
+        s.vmid = Math.max(0, trap + 1.5 * D); s.vf = Math.max(0, trap + D);
+      });
+    }
+
     // distance with anchor hysteresis
     const cum = new Array(n).fill(0);
     let total = 0, vehDist = 0, anchor = sm[0];
@@ -186,7 +248,7 @@ const Engine = (() => {
     for (const s of steps) {
       if (s.gap) { gapTime += s.dt; s.zone = -1; continue; }
       if (s.vehicle) { vehTime += s.dt; s.zone = -2; continue; }
-      s.zone = zoneOf(s.v);
+      s.zone = zoneOf(s.vf);
       zoneTime[s.zone] += s.dt;
       if (s.zone > 0) moving += s.dt;
     }
@@ -310,7 +372,8 @@ const Engine = (() => {
       const st = i > 0 ? steps[i - 1] : steps[0];
       return {
         t: p.t, lat: ll.lat, lon: ll.lon, rawLat: p.lat, rawLon: p.lon,
-        v: isFinite(v[i]) && st && st.dense ? v[i] : (st ? st.v : 0),
+        v: fused && st && (st.dense || (steps[i] && steps[i].dense)) ? vf[i] : isFinite(v[i]) && st && st.dense ? v[i] : (st ? st.v : 0),
+        vmid: i > 0 && st.dense ? st.vmid : null,   // speed halfway back to the previous sample
         zone: st ? st.zone : 0, dense: st ? st.dense : false,
         vehicle: vehPoint[i], d: cum[i], ele: eleS[i], spd: p.spd,
       };
@@ -412,7 +475,7 @@ const Engine = (() => {
         return;
       }
       if (tr.distance < 30 && tr.movingTime < 60) return;
-      if (carBefore && carAfter && tr.movingTime < CFG.roadMove) return;
+      if (carBefore && carAfter && (tr.movingTime < CFG.roadMove || (tr.duration < CFG.roadShort && tr.distance < CFG.roadDist))) return;
       tr.live = live && hasDense(a, b); tr.idx = [a, b]; tr.afterCar = carBefore; tr.beforeCar = carAfter;
       activities.push(tr);
     };
