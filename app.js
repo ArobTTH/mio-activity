@@ -656,10 +656,15 @@ function drawDays30() {
 }
 
 // ---------- view: all walks ----------
+let walkFilter = 'all';   // 'all' or 'park': only the visits to a dog park
 function viewWalks() {
-  const acts = D.acts;
+  const parks = D.acts.filter(a => placeOf(a)?.dog);
+  if (walkFilter === 'park' && !parks.length) walkFilter = 'all';
+  const acts = walkFilter === 'park' ? parks : D.acts;
   let body = '';
-  if (!acts.length) body = `<div class="card empty"><b>还没有运动记录。</b>遛 ${esc(S.name)} 时在 Tractive 里打开 LIVE，回家后导出 GPX 再导入这里。</div>`;
+  if (!D.acts.length) body = `<div class="card empty"><b>还没有运动记录。</b>遛 ${esc(S.name)} 时在 Tractive 里打开 LIVE，回家后导出 GPX 再导入这里。</div>`;
+  else body = `<div class="catbar" role="group" aria-label="筛选">${[['all', '全部', D.acts.length], ['park', '狗公园', parks.length]].map(([k, l, n]) => `<button type="button" data-wf="${k}" aria-pressed="${k === walkFilter}"${k === 'park' && !n ? ' disabled' : ''}>${l}<small>${n}</small></button>`).join('')}</div>` +
+    (!parks.length ? `<p class="group-foot" style="margin:2px 2px 0">${S.placeLookup ? '还没有识别到在狗公园的运动。' : '要按狗公园筛选，先在设置里打开「自动识别地点」。'}</p>` : '');
   const groups = new Map();
   for (const a of acts) { const k = dayKey(a.start).slice(0, 7); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(a); }
   for (const [k, list] of groups) {
@@ -667,6 +672,7 @@ function viewWalks() {
     body += `<h2 class="sec-title">${y} 年 ${m} 月<small>${list.length} 次 · ${distText(list.reduce((s, a) => s + a.distance, 0))} · ${durText(list.reduce((s, a) => s + a.movingTime, 0))}</small></h2><div class="list">${list.map(walkRow).join('')}</div>`;
   }
   root.innerHTML = banners() + head(`${S.name} 的记录`, '运动', importBtnFn()) + body;
+  root.querySelectorAll('[data-wf]').forEach(b => b.addEventListener('click', () => { walkFilter = b.dataset.wf; viewWalks(); }));
 }
 
 // ---------- view: one walk ----------
@@ -1181,7 +1187,7 @@ function awardSheet(o) {
 const ACH_CATS = [['dist', '距离'], ['speed', '速度'], ['sprint', '冲刺'], ['habit', '坚持'], ['time', '时光'], ['explore', '探索'], ['fun', '趣味']];
 const ACH_LEVELS = [[0, '新手小狗'], [120, '小区新秀'], [300, '草地常客'], [550, '追风少年'], [850, '公园明星'], [1200, '飞毛腿'], [1600, '运动健将'], [2050, '街区传说'], [2550, '追风大师'], [3100, '草地之王'], [3700, '闪电化身'], [4350, '不知疲倦'], [5050, '传奇'], [5800, '汪界传奇'], [6600, '万狗之王']];
 const KEY_ACH = 'mio.ach.seen.v1';
-const APP_VERSION = 34;   // keep in step with VERSION in sw.js
+const APP_VERSION = 35;   // keep in step with VERSION in sw.js
 let achCache = null;
 function achievements() {
   const sig = [S.speedUnit, S.goalKm, S.goalMin, S.goalWalks, D.places.size].join('|');

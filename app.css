@@ -433,3 +433,4 @@ dialog.awardsheet { max-height: 88vh; overflow-y: auto; }
 .cel-more small { font-size: 12px; color: var(--ink-2); margin-top: 2px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pill.gold + .pill.gold { margin-top: 6px; }
 .sh-medal:focus { outline: none; }
+.catbar button:disabled { opacity: .45; }
