@@ -439,3 +439,7 @@ dialog.awardsheet { max-height: 88vh; overflow-y: auto; }
 .catbar button:disabled { opacity: .45; }
 .placebtn { display: inline-flex; align-items: center; gap: 4px; min-width: 0; border: 0; background: none; color: inherit; font: inherit; padding: 4px 0; -webkit-tap-highlight-color: transparent; }
 .placebtn svg:last-child { width: 14px; height: 14px; color: var(--muted); margin-left: 2px; }
+.marks { display: flex; gap: 8px; margin: 0 0 12px; }
+.mark { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line-2); border-radius: 999px; background: none; color: var(--ink-2); font: inherit; font-size: 14px; padding: 5px 12px 5px 9px; -webkit-tap-highlight-color: transparent; }
+.mark svg { width: 15px; height: 15px; }
+.mark[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink, #fff); font-weight: 600; }

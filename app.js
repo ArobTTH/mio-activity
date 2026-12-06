@@ -119,7 +119,7 @@ const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(
 const isDark = () => { const th = document.documentElement.dataset.theme; return th === 'dark' || (th !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches); };
 
 // ---------- data ----------
-const D = { files: [], synced: [], health: new Map(), names: [], places: new Map(), placeNames: new Map(), demo: false, A: null, days: new Map(), acts: [], byId: new Map() };
+const D = { files: [], synced: [], health: new Map(), names: [], places: new Map(), placeNames: new Map(), tags: [], uplaces: [], demo: false, A: null, days: new Map(), acts: [], byId: new Map() };
 const isWalk = a => a.distance >= 50 && a.vehicleTime < a.duration * 0.5;
 const trk = a => a.path || a.samples;   // the rebuilt motion, second by second where there was live tracking
 
@@ -168,7 +168,9 @@ async function loadData() {
   D.health = new Map(all.filter(r => r.kind === 'health').map(r => [r.day, r]));
   D.names = all.filter(r => r.kind === 'name' && r.name);
   D.places = new Map(all.filter(r => r.kind === 'place').map(r => [r.cell, r]));
-  D.placeNames = new Map(all.filter(r => r.kind === 'placename' && r.name).map(r => [r.key, r.name]));
+  D.placeNames = new Map(all.filter(r => r.kind === 'placename').map(r => [r.key, { ...(r.name ? { name: r.name } : {}), ...(r.dog != null ? { dog: r.dog } : {}) }]));
+  D.tags = all.filter(r => r.kind === 'tag');
+  D.uplaces = all.filter(r => r.kind === 'uplace' && r.name);
   D.files = recs.filter(r => r.kind !== 'sync').map(({ pts, ...m }) => m).sort((a, b) => a.first - b.first);
   D.synced = recs.filter(r => r.kind === 'sync').map(({ pts, ...m }) => m).sort((a, b) => a.first - b.first);
   if (!S.goalMinCustom) {
@@ -263,7 +265,7 @@ async function syncRun() {
 }
 
 // ---------- names: the user's own names first, otherwise place + what Mio did there ----------
-const KINDS = ['撒欢', '跑步', '玩耍', '散步'];
+const KINDS = ['撒欢', '跑步', '玩耍', '散步', '徒步'];
 const PARKISH = { leisure: ['dog_park', 'park', 'garden', 'nature_reserve', 'recreation_ground', 'common'], boundary: ['national_park', 'protected_area'], landuse: ['recreation_ground'] };
 const HOME_NEAR = 400; // m: activities centred this close to home are never looked up
 // a custom name sticks to the activity whose time overlaps it most (activities can grow as new points sync)
@@ -300,20 +302,32 @@ function inPoly(geo, lon, lat) {
   return c;
 }
 const inPlace = (rec, q) => rec.geo ? inPoly(rec.geo, q.lon, q.lat) : rec.bbox && rec.bbox.length === 4 && q.lat >= rec.bbox[0] && q.lat <= rec.bbox[1] && q.lon >= rec.bbox[2] && q.lon <= rec.bbox[3];
-const placeKey = rec => (rec.bbox || []).map(x => (+x).toFixed(5)).join(',') || rec.cell;
+// ---------- places and marks ----------
+// The place of an outing comes from one of three sources, in this order: a place you named yourself (it then
+// covers later outings centred nearby), the map (OpenStreetMap), or nothing. On top of that an outing can be
+// marked by hand: "this is a dog park" (a property of the place when there is one, otherwise of the outing)
+// and "this was a hike".
+const placeKey = rec => rec.oid ? 'area:' + rec.oid : (rec.bbox || []).map(x => (+x).toFixed(5)).join(',') || rec.cell;
+const DOG_RE = /\s*(dog\s*park|狗公园)\s*$/i;
+const covers = (rec, a) => !!rec.any || a.samples.filter(q => inPlace(rec, q)).length >= a.samples.length * 0.5;
+const tagOf = a => { let best = null, bo = 0; for (const r of D.tags) { const o = overlap(a, r); if (o > bo) { bo = o; best = r; } } return best && bo >= 0.5 * Math.max(1, Math.min(a.end - a.start, best.t1 - best.t0)) ? best : null; };
+const userPlaceOf = a => { const m = feats(a).mid; let best = null, bd = Infinity; for (const u of D.uplaces) { const d = E.hav(m, u); if (d <= u.r && d < bd) { bd = d; best = u; } } return best; };
 function placeOf(a) {
   if (a._p !== undefined) return a._p;
-  const rec = D.places.get(cellOf(feats(a).mid));
-  if (!rec) return null; // not looked up yet
+  const tg = tagOf(a), up = userPlaceOf(a), rec = D.places.get(cellOf(feats(a).mid));
+  let name = null, dog = false, o = {};
+  if (up) { name = up.name; dog = up.dog != null ? !!up.dog : DOG_RE.test(up.name); o = { own: true, user: up }; }
+  else if (rec && rec.ok && rec.name && covers(rec, a)) {
+    const key = placeKey(rec), mine = D.placeNames.get(key) || {};   // your own name for it, and your word on whether it is a dog park, win
+    name = mine.name || rec.name; dog = mine.dog != null ? !!mine.dog : rec.type === 'dog_park'; o = { key, own: !!mine.name, mapName: rec.name, unnamed: !!rec.unnamed };
+  } else if (tg && tg.dog) { name = '狗公园'; dog = true; o = { bare: true }; }   // marked by hand, place unknown
+  else if (!rec && !tg) return null;   // not looked up yet
   let p = null;
-  if (rec.ok && rec.name && a.samples.filter(q => inPlace(rec, q)).length >= a.samples.length * 0.5) {
-    const dog = rec.type === 'dog_park', key = placeKey(rec), own = D.placeNames.get(key), name = own || rec.name;   // your own name for the place wins
-    const bare = dog ? name.replace(/\s*(dog\s*park|狗公园)\s*$/i, '').trim() : '';
-    p = { name, dog, key, own: !!own, mapName: rec.name, unnamed: !!rec.unnamed, short: dog ? '狗公园' : name.length <= 16 ? name : '公园', label: bare && bare !== name ? bare + ' 狗公园' : name };
-  }
+  if (name) { const base = name.replace(DOG_RE, '').trim(); p = { name, dog, ...o, short: dog ? '狗公园' : name.length <= 16 ? name : '公园', label: dog ? (base ? base + ' 狗公园' : '狗公园') : name }; }
   return (a._p = p);
 }
 function kindOf(a) {
+  if ((tagOf(a) || {}).hike) return '徒步';
   if (!a.live) return null;
   const f = feats(a), p = placeOf(a);
   const lively = (f.bursts >= 3 && f.perH >= 6) || f.run >= 0.15;
@@ -332,37 +346,63 @@ const actName = a => { const r = customRec(a); return r ? r.name : autoName(a); 
 function refreshNames() {
   root.querySelectorAll('[data-aname]').forEach(el => { const a = D.byId.get(el.dataset.aname); if (a) el.textContent = actName(a); });
   root.querySelectorAll('[data-aplace]').forEach(el => { const a = D.byId.get(el.dataset.aplace); if (a) el.innerHTML = placeLine(a); });
-  // the dog-park count on the list of walks, and the list itself when it is filtered, depend on the places too
+  root.querySelectorAll('[data-marks]').forEach(el => { const a = D.byId.get(el.dataset.marks); if (a) el.innerHTML = marksLine(a); });
+  // the counts on the list of walks, and the list itself when it is filtered, depend on the places too
   const bar = root.querySelector('[data-wf="park"]');
-  if (bar) { const n = D.acts.filter(x => placeOf(x)?.dog).length; if (walkFilter === 'park' || String(n) !== bar.querySelector('small').textContent) { const y = scrollY; viewWalks(); scrollTo(0, y); } }
+  if (bar) { const n = D.acts.filter(x => placeOf(x)?.dog).length; if (walkFilter !== 'all' || String(n) !== bar.querySelector('small').textContent) { const y = scrollY; viewWalks(); scrollTo(0, y); } }
 }
-const placeLine = a => { const p = placeOf(a); return p ? `<button type="button" class="placebtn" data-place-edit aria-label="改地点的名字">${IC.pin}<span>${esc(p.name)}</span>${IC.edit}</button><small>${p.own ? '你起的名字' : '© OpenStreetMap'}</small>` : nearHome(a) ? `${IC.pin}<span>家附近</span>` : ''; };
-// name a place yourself: the map often has no name, or not the one you use; it then applies to every visit there
-function placeBox(a) {
-  const p = placeOf(a); if (!p) return;
+const placeLine = a => { const p = placeOf(a), named = p && !p.bare; return `<button type="button" class="placebtn" data-place-edit aria-label="地点">${IC.pin}<span>${esc(named ? p.name : nearHome(a) ? '家附近' : '标记地点')}</span>${IC.edit}</button>${named ? `<small>${p.own ? '你起的名字' : '© OpenStreetMap'}</small>` : ''}`; };
+const marksLine = a => `<button type="button" class="mark" data-mark="dog" aria-pressed="${!!placeOf(a)?.dog}">${IC.paw}狗公园</button><button type="button" class="mark" data-mark="hike" aria-pressed="${!!(tagOf(a) || {}).hike}">${IC.flag}徒步</button>`;
+const resetPlaces = () => { D.acts.forEach(x => { x._p = undefined; }); achCache = null; };
+async function saveTag(a, patch) {
+  const cur = tagOf(a), next = { ...(cur || { id: 'tag:' + a.start, kind: 'tag', t0: a.start, t1: a.end }), ...patch, at: Date.now() };
+  if (cur) D.tags = D.tags.filter(r => r !== cur);
+  if (next.dog || next.hike) { await DB.put(next); D.tags.push(next); } else if (cur) await DB.del(cur.id);
+}
+// your own name for a place the map knows, and whether you call it a dog park
+async function savePlaceMeta(key, patch) {
+  const o = { ...(D.placeNames.get(key) || {}), ...patch }; if (!o.name) delete o.name; if (o.dog == null) delete o.dog;
+  if (o.name || o.dog != null) { await DB.put({ id: 'placename:' + key, kind: 'placename', key, ...o, at: Date.now() }); D.placeNames.set(key, o); }
+  else { await DB.del('placename:' + key); D.placeNames.delete(key); }
+}
+async function toggleMark(a, which) {
+  const p = placeOf(a);
+  if (which === 'hike') await saveTag(a, { hike: !(tagOf(a) || {}).hike });
+  else if (p && p.user) { p.user.dog = !p.dog; await DB.put(p.user); }      // a place of your own: the mark belongs to the place
+  else if (p && p.key) await savePlaceMeta(p.key, { dog: !p.dog });          // a place from the map: likewise
+  else await saveTag(a, { dog: !(p && p.dog) });                             // no place: the mark belongs to this outing
+  resetPlaces();
+}
+// Name the place of an outing. For a place from the map the name replaces the map's everywhere; where the map
+// knew nothing, the name becomes a place of your own, centred on this outing, that later outings nearby share.
+function placeBox(a, done) {
+  const p = placeOf(a), map = p && p.key ? p : null, up = p && p.user ? p.user : null, f = feats(a), r = Math.round(Math.max(150, Math.min(600, 2.5 * f.rg)) / 10) * 10;
   const d = document.createElement('dialog');
   d.className = 'namebox';
   d.innerHTML = `<form><h3 tabindex="-1" autofocus>这个地方叫什么</h3>
-    <input id="plIn" maxlength="40" autocomplete="off" enterkeyhint="done" value="${esc(p.name)}" aria-label="地点名称">
-    <p class="hint">${p.unnamed ? '地图上这个狗公园没有名字，所以先用了所在的城市。' : `地图上的名字是「${esc(p.mapName)}」。`}这里填的名字会用在所有在这个地方的运动上，以后去也一样。${p.dog ? '名字里带不带「Dog Park」都行。' : ''}</p>
-    <div class="bar">${p.own ? '<button type="button" class="btn secondary" data-v="auto">用地图上的</button>' : ''}<span style="flex:1"></span><button type="button" class="btn secondary" data-v="cancel">取消</button><button type="submit" class="btn">保存</button></div></form>`;
+    <input id="plIn" maxlength="40" autocomplete="off" enterkeyhint="done" value="${esc(map || up ? p.name : '')}" placeholder="比如 Hermann Park" aria-label="地点名称">
+    <p class="hint">${map ? `${p.unnamed ? '地图上这个狗公园没有名字，所以先用了所在的城市。' : `地图上的名字是「${esc(p.mapName)}」。`}这里填的名字会用在所有在这个地方的运动上，以后去也一样。`
+      : up ? `这是你自己标的地点，中心 ${up.r} 米以内的运动都用这个名字。` : `地图没认出这是哪里。填上名字后，这次运动和以后在这附近（约 ${r} 米以内）的运动都会用它。`}是不是狗公园，在运动页上点「狗公园」来标。</p>
+    <div class="bar">${map && p.own ? '<button type="button" class="btn secondary" data-v="auto">用地图上的</button>' : up ? '<button type="button" class="btn secondary" data-v="auto">删除这个地点</button>' : ''}<span style="flex:1"></span><button type="button" class="btn secondary" data-v="cancel">取消</button><button type="submit" class="btn">保存</button></div></form>`;
   document.body.appendChild(d);
   const inp = $('#plIn', d), close = () => { d.close(); d.remove(); };
   const save = async name => {
-    const id = 'placename:' + p.key;
-    if (name && name !== p.mapName) { await DB.put({ id, kind: 'placename', key: p.key, name, at: Date.now() }); D.placeNames.set(p.key, name); }
-    else { await DB.del(id); D.placeNames.delete(p.key); }
-    D.acts.forEach(x => { x._p = undefined; }); achCache = null;
-    refreshNames();
+    if (map) await savePlaceMeta(p.key, { name: name && name !== p.mapName ? name : undefined });
+    else if (up) { if (name) { up.name = name; up.at = Date.now(); await DB.put(up); } else { await DB.del(up.id); D.uplaces = D.uplaces.filter(u => u !== up); } }
+    else if (name) { const rec = { id: 'uplace:' + Date.now(), kind: 'uplace', name, lat: +f.mid.lat.toFixed(6), lon: +f.mid.lon.toFixed(6), r, at: Date.now() }; if (p && p.dog) rec.dog = true; await DB.put(rec); D.uplaces.push(rec); }
+    resetPlaces(); refreshNames(); if (done) done();
   };
-  d.addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (!b) return; close(); if (b.dataset.v === 'auto') save('').then(() => toast('已换回地图上的名字')); });
-  $('form', d).addEventListener('submit', e => { e.preventDefault(); const v = inp.value.trim().slice(0, 40); close(); save(v).then(() => toast('地点名字已保存')); });
+  d.addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (!b) return; close(); if (b.dataset.v === 'auto') save('').then(() => toast(map ? '已换回地图上的名字' : '已删除这个地点')); });
+  $('form', d).addEventListener('submit', e => { e.preventDefault(); const v = inp.value.trim().slice(0, 40); close(); if (v || map || up) save(v).then(() => toast(v ? '地点名字已保存' : map ? '已换回地图上的名字' : '已删除这个地点')); });
   d.addEventListener('cancel', () => d.remove());
   d.showModal();
 }
 
-// Park names come from OpenStreetMap (Nominatim, ≤ 1 request a second). Only the centre of an activity away
-// from home is sent; answers are kept on the phone, so each place is asked once.
+// Park names come from OpenStreetMap, at most one request a second, and only for outings away from home.
+// Answers are kept on the phone, so each place is asked once. First the centre of the outing is looked up
+// (Nominatim). A big park is full of smaller things (car parks, a zoo, a playground) and that lookup answers
+// with whichever is nearest; so when it has not named a park holding most of the outing, a second service
+// (Overpass) is asked which named parks contain nine points spread along the outing.
 const placeTried = new Set();
 let placeBusy = false;
 async function resolvePlaces() {
@@ -373,8 +413,10 @@ async function resolvePlaces() {
     for (const a of D.acts) {
       if (todo.length >= 30) break;
       const f = feats(a), cell = cellOf(f.mid), rec = D.places.get(cell);
-      if ((rec && (rec.ok || (rec.v === 2 && Date.now() - rec.at < 30 * 86400e3))) || placeTried.has(cell) || nearHome(a)) continue;
-      placeTried.add(cell); todo.push([cell, f.mid]);
+      // settled: an answer of this version (a miss is asked again after a month, a service that was down after a day), or an older one that fits
+      const settled = rec && (rec.v === 3 ? (rec.ok && !rec.retry) || Date.now() - rec.at < (rec.retry ? 1 : 30) * 86400e3 : rec.ok && covers(rec, a));
+      if (settled || placeTried.has(cell) || nearHome(a)) continue;
+      placeTried.add(cell); todo.push([cell, f.mid, a]);
     }
     for (let i = 0; i < todo.length; i++) {
       if (i) await new Promise(r => setTimeout(r, 1100));
@@ -383,12 +425,30 @@ async function resolvePlaces() {
       if (!rec) continue;
       D.places.set(rec.cell, rec);
       try { await DB.put(rec); } catch { /* cache only */ }
-      D.acts.forEach(a => { a._p = undefined; });
+      resetPlaces();
       refreshNames();
     }
   } finally { placeBusy = false; }
 }
-async function lookupPlace(cell, p) {
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+async function enclosingPark(a) {
+  const s = a.samples, P = Array.from({ length: 9 }, (_, i) => s[Math.floor((i + .5) / 9 * (s.length - 1))]);
+  const q = '[out:json][timeout:15];' + P.map(p => `is_in(${p.lat.toFixed(5)},${p.lon.toFixed(5)})->.a;area.a[name][leisure~"^(park|dog_park|nature_reserve|garden|recreation_ground|common)$"];out tags;`).join('');
+  for (const host of OVERPASS) {
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 20000);
+    try {
+      const r = await fetch(host, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctl.signal });
+      if (!r.ok) continue;
+      const n = new Map();
+      for (const e of (await r.json()).elements || []) { const o = n.get(e.id) || { e, c: 0 }; o.c++; n.set(e.id, o); }
+      // the park holding most of the points; of two that tie, a dog park (the smaller one, inside the other)
+      const best = [...n.values()].sort((x, y) => y.c - x.c || (y.e.tags.leisure === 'dog_park') - (x.e.tags.leisure === 'dog_park'))[0];
+      return best && best.c >= 5 ? { oid: best.e.id, name: best.e.tags.name, type: best.e.tags.leisure } : { none: true };
+    } catch { /* try the next one */ } finally { clearTimeout(timer); }
+  }
+  return null;   // nobody answered
+}
+async function lookupPlace(cell, p, a) {
   const u = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${p.lat.toFixed(5)}&lon=${p.lon.toFixed(5)}&zoom=18&layer=poi&addressdetails=1&polygon_geojson=1&polygon_threshold=0.00005&accept-language=zh-CN,zh,en`;
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 15000);
   let j;
@@ -398,7 +458,7 @@ async function lookupPlace(cell, p) {
     if (!r.ok) return null;
     j = await r.json();
   } catch { return null; } finally { clearTimeout(timer); }
-  const rec = { id: 'place:' + cell, kind: 'place', cell, at: Date.now(), ok: false, v: 2 };
+  let rec = { id: 'place:' + cell, kind: 'place', cell, at: Date.now(), ok: false, v: 3 };
   // A dog park the map has no name for still counts as one: it is called after its town (or street).
   const ad = (j && j.address) || {}, dog = !!j && j.category === 'leisure' && j.type === 'dog_park';
   const near = ad.city || ad.town || ad.village || ad.suburb || ad.neighbourhood || ad.road || '';
@@ -406,6 +466,11 @@ async function lookupPlace(cell, p) {
     Object.assign(rec, { ok: true, name: j.name || (near ? near + ' 狗公园' : '狗公园'), unnamed: !j.name, cat: j.category, type: j.type, bbox: (j.boundingbox || []).map(Number) });
     const g = j.geojson;
     if (g && (g.type === 'Polygon' || g.type === 'MultiPolygon') && JSON.stringify(g.coordinates).length < 300000) rec.geo = g;
+  }
+  if (!(rec.ok && covers(rec, a))) {
+    const park = await enclosingPark(a);
+    if (park && park.oid) rec = { id: rec.id, kind: 'place', cell, at: Date.now(), ok: true, v: 3, name: park.name, cat: 'leisure', type: park.type, oid: park.oid, any: true };
+    else if (!park) rec.retry = true;
   }
   return rec;
 }
@@ -687,15 +752,15 @@ function drawDays30() {
 }
 
 // ---------- view: all walks ----------
-let walkFilter = 'all';   // 'all' or 'park': only the visits to a dog park
+let walkFilter = 'all';   // 'all', 'park' (only the visits to a dog park) or 'hike'
 function viewWalks() {
-  const parks = D.acts.filter(a => placeOf(a)?.dog);
-  if (walkFilter === 'park' && !parks.length) walkFilter = 'all';
-  const acts = walkFilter === 'park' ? parks : D.acts;
+  const parks = D.acts.filter(a => placeOf(a)?.dog), hikes = D.acts.filter(a => (tagOf(a) || {}).hike);
+  if ((walkFilter === 'park' && !parks.length) || (walkFilter === 'hike' && !hikes.length)) walkFilter = 'all';
+  const acts = walkFilter === 'park' ? parks : walkFilter === 'hike' ? hikes : D.acts;
   let body = '';
   if (!D.acts.length) body = `<div class="card empty"><b>还没有运动记录。</b>遛 ${esc(S.name)} 时在 Tractive 里打开 LIVE，回家后导出 GPX 再导入这里。</div>`;
-  else body = `<div class="catbar" role="group" aria-label="筛选">${[['all', '全部', D.acts.length], ['park', '狗公园', parks.length]].map(([k, l, n]) => `<button type="button" data-wf="${k}" aria-pressed="${k === walkFilter}"${k === 'park' && !n ? ' disabled' : ''}>${l}<small>${n}</small></button>`).join('')}</div>` +
-    (!parks.length ? `<p class="group-foot" style="margin:2px 2px 0">${S.placeLookup ? '还没有识别到在狗公园的运动。' : '要按狗公园筛选，先在设置里打开「自动识别地点」。'}</p>` : '');
+  else body = `<div class="catbar" role="group" aria-label="筛选">${[['all', '全部', D.acts.length], ['park', '狗公园', parks.length], ...(hikes.length ? [['hike', '徒步', hikes.length]] : [])].map(([k, l, n]) => `<button type="button" data-wf="${k}" aria-pressed="${k === walkFilter}"${k === 'park' && !n ? ' disabled' : ''}>${l}<small>${n}</small></button>`).join('')}</div>` +
+    (!parks.length ? `<p class="group-foot" style="margin:2px 2px 0">${S.placeLookup ? '还没有在狗公园的运动。地图没认出来的，可以在运动页上点「狗公园」手动标。' : '要按狗公园筛选，先在设置里打开「自动识别地点」。'}</p>` : '');
   const groups = new Map();
   for (const a of acts) { const k = dayKey(a.start).slice(0, 7); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(a); }
   for (const [k, list] of groups) {
@@ -726,7 +791,7 @@ function viewWalk(id) {
   const stat = (l, v, s) => `<div><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
   root.innerHTML = `<button class="back" type="button" data-back="#/today/${key}">${IC.left}返回</button>` +
     `<header class="head"><div style="min-width:0"><div class="eyebrow">${esc(`${mdKey(key)} ${wdKey(key)} · ${hm(a.start)}–${hm(a.end)}`)}</div><h1 data-aname="${a.start}">${esc(actName(a))}</h1></div><div class="acts"><button class="icon-btn" type="button" id="renameBtn" aria-label="改名">${IC.edit}</button></div></header>` +
-    `<p class="where" data-aplace="${a.start}">${placeLine(a)}</p>` +
+    `<p class="where" data-aplace="${a.start}">${placeLine(a)}</p><div class="marks" data-marks="${a.start}">${marksLine(a)}</div>` +
     `<span class="pill ${dense ? '' : 'warn'}"><i></i>${dense ? `LIVE · 约 ${Math.round(a.denseMedianDt)} 秒一个点` : `常规定位 · 约 ${Math.round(a.medianDt / 60)} 分钟一个点`}</span>
     ${recBadges(a)}<p class="lede">${esc(lede)}</p>
     <section class="card"><div class="stats big">
@@ -744,7 +809,9 @@ function viewWalk(id) {
     <section class="card"><h2>步态分布</h2><p class="hint">各速度区间累计的时间（${spU()}）</p>${zonesHTML(a)}</section>
     <section class="card"><h2>分段</h2><p class="hint">每 ${a.splitLen >= 1000 ? a.splitLen / 1000 + ' km' : a.splitLen + ' m'} 一段，用时包含停顿</p>${splitsHTML(a)}</section>`;
   $('#renameBtn').addEventListener('click', () => renameBox(a));
-  root.querySelector('[data-aplace]').addEventListener('click', e => { if (e.target.closest('[data-place-edit]')) placeBox(a); });
+  const again = () => { const y = scrollY; viewWalk(id); scrollTo(0, y); };
+  root.querySelector('[data-aplace]').addEventListener('click', e => { if (e.target.closest('[data-place-edit]')) placeBox(a, again); });
+  root.querySelector('[data-marks]').addEventListener('click', e => { const b = e.target.closest('[data-mark]'); if (b) toggleMark(a, b.dataset.mark).then(again); });
   let mapApi = null;
   createMap($('#wMap'), a).then(m => { mapApi = m; if (m) cleanup.push(() => m.destroy()); });
   drawSpeed(a, q => mapApi && mapApi.hover(q));
@@ -1215,7 +1282,7 @@ function awardSheet(o) {
 const ACH_CATS = [['dist', '距离'], ['speed', '速度'], ['sprint', '冲刺'], ['habit', '坚持'], ['time', '时光'], ['explore', '探索'], ['fun', '趣味']];
 const ACH_LEVELS = [[0, '新手小狗'], [120, '小区新秀'], [300, '草地常客'], [550, '追风少年'], [850, '公园明星'], [1200, '飞毛腿'], [1600, '运动健将'], [2050, '街区传说'], [2550, '追风大师'], [3100, '草地之王'], [3700, '闪电化身'], [4350, '不知疲倦'], [5050, '传奇'], [5800, '汪界传奇'], [6600, '万狗之王']];
 const KEY_ACH = 'mio.ach.seen.v1';
-const APP_VERSION = 41;   // keep in step with VERSION in sw.js
+const APP_VERSION = 42;   // keep in step with VERSION in sw.js
 let achCache = null;
 function achievements() {
   const sig = [S.speedUnit, S.goalKm, S.goalMin, S.goalWalks, D.places.size].join('|');
@@ -1514,7 +1581,7 @@ function viewSettings() {
     <div class="group-title">运动名称</div><div class="group">
       <div class="row"><label for="sPlace">自动识别地点<span class="sub">比如在狗公园、公园里，名字会带上地点</span></label><select id="sPlace" style="width:auto"><option value="1" ${S.placeLookup ? 'selected' : ''}>开</option><option value="0" ${S.placeLookup ? '' : 'selected'}>关</option></select></div>
     </div>
-    <p class="group-foot">识别地点时，会把运动中心的大致位置发给 OpenStreetMap 查询地名，每个地方只查一次；家附近 ${HOME_NEAR} m 内的运动不查。想自己起名，在运动详情页点右上角的笔。</p>
+    <p class="group-foot">识别地点时，会把运动中心的大致位置发给 OpenStreetMap 查询地名，每个地方只查一次；家附近 ${HOME_NEAR} m 内的运动不查。如果查到的不是公园（比如大公园里的停车场），会再把这次运动途中的 9 个位置发给 OpenStreetMap 的 Overpass 查询服务，问它在哪个公园里。地图认不出来或认错的，在运动详情页点地点那一行自己填，或者点「狗公园」「徒步」手动标。</p>
     <div class="group-title">数据</div><div class="group">
       <div class="row"><span>导入 GPX</span><button class="btn secondary" type="button" data-do="import">选择文件</button></div>
       ${fileRows || `<div class="row"><span class="sub" style="font-size:14px">${D.demo ? '现在显示的是示例数据，导入后自动替换' : '还没有导入文件'}</span></div>`}
@@ -1616,7 +1683,7 @@ async function restore(file, text) {
     let n = 0;
     for (const r of j.files) {
       if (r && r.id && Array.isArray(r.pts)) { await DB.put(r); n++; }
-      else if (r && r.id && (r.kind === 'name' || r.kind === 'health' || r.kind === 'placename')) await DB.put(r);
+      else if (r && r.id && (r.kind === 'name' || r.kind === 'health' || r.kind === 'placename' || r.kind === 'tag' || r.kind === 'uplace')) await DB.put(r);
     }
     if (j.settings && typeof j.settings === 'object') { const keep = S.gkey, tok = S.ghToken; S = { ...DEFAULTS, ...S, ...j.settings, gkey: keep, ghToken: tok }; saveSettings(); resetTz(); }
     await loadData(); render(); toast(`已恢复 ${n} 个文件`);
