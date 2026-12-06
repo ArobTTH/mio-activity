@@ -12,23 +12,20 @@ const Engine = (() => {
     vehicleV: 9, vehicleSustain: 30, vehicleHard: 20, sparseVehicleV: 6,
     vehicleTail: 1.0,     // m/s: a drive keeps going (speeding up / slowing down) while faster than this
     roadStop: 180,        // s: a stop between two drives shorter than this is traffic, not an outing
-    fuseNoise: 0.45,      // m: how far two fixes of a dog standing still typically lie apart (position jitter)
-    fuseRest: 1.5,        // m: ...and how far at most, when the collar reads zero at both ends
-    fuseSpike: 1.2,       // a lone high reading may claim this much more ground than the fixes show
-    fuseShare: 0.5,       // how far adjacent steps that disagree in opposite directions cancel (a position that lagged, then caught up)
-    fuseCurve: 1.1,       // the path a dog runs is about this much longer than the straight line between two fixes
-    fuseDip: 0.6,         // how far to believe a step shorter than the readings say (the dog slowed down in between, or turned)
-    fuseAcc: 4,           // m/s²: a step that would need more acceleration than this is a position jump
-    fuseBadFix: 10,       // m: fixes the collar itself rates worse than this say nothing about distance
+    // reconstruction of the motion (see reconstruct); fitted on held-out fixes
+    rc: { h: 1, iters: 10, minFixes: 4, maxDt: 12, firstUnc: 10,   // runs: fixes at most maxDt s apart; a run's first fix is a poor one
+          q: 0.5, qMin: 0.005, qGain: 0.05, qStill: 1e-5, stillD: 3,        // how lively: m^2/s^3, and per (m/s)^2 of speed
+          sp: 0.2, kUnc: 0.5, nuP: 4, badUnc: 10,                         // position noise (m), share of the collar's own rating
+          ss: 0.15, ssRel: 0.05, nuS: 3, zupt: 0.1, sz: 0.05,             // speed reading noise (m/s), readings that mean standing still
+          cap: 1, capK: 1.15, capS: 1, aMax: 5 },                         // speed inside a stretch vs what was measured around it
     roadMove: 120,        // s: a stop between two drives with less walking than this (red light, drive-thru) is not an outing
     roadShort: 600, roadDist: 100,   // ...nor is one shorter than roadShort s on which the dog covered less than roadDist m
     sparseJitter: 35,     // m: sparse steps shorter than this are GPS drift
     anchor: 2,            // m: dense-track hysteresis against jitter
     pauseMin: 10,         // s
-    peakWin: 4,           // s: top speed is the fastest stretch at least this long
     sprintV: 3.0,         // m/s (10.8 km/h): a sprint is running at least this fast...
     sprintMin: 4,         // s: ...for at least this long
-    sprintKeep: 2.0,      // m/s: one slower step inside a sprint is bridged if still this fast
+    sprintKeep: 2.0,      // m/s: up to two slower seconds inside a sprint are bridged if still this fast
   };
   const ZONES = [
     { id: 'rest',   name: '休息', min: 0 },
@@ -99,6 +96,126 @@ const Engine = (() => {
     };
   }
   const median = a => { if (!a.length) return NaN; const s = a.slice().sort((x, y) => x - y), h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
+
+  // ---------- the motion itself: most probable path and velocity given the fixes and the speed readings ----------
+  // Model. Per axis the state is position and velocity. Velocity drifts at random (white-noise acceleration); how
+  // strongly depends on how lively the dog is on that stretch (it scales with speed squared; a dog that reads zero
+  // at both ends and has not moved is still). Measured at each fix: the position (heavy-tailed noise: GPS jumps,
+  // wider where the collar itself rates the fix poorly) and the speed, i.e. the length of the velocity vector
+  // (heavy-tailed: a swinging collar). A reading of zero pins the velocity to zero. Inside a stretch the speed may
+  // rise above both readings only as far as the distance covered requires (softly: capS).
+  // Solution. Maximum a posteriori by an iterated, re-weighted Kalman smoother (iterated extended RTS smoother
+  // with Student-t weights). A reading only gives the length of the velocity, so each pass points it along the
+  // previous pass's velocity; where that converges is a stationary point of the true objective, and it lets both
+  // axes share one 2 x 2 covariance. The speed reported at each node is the posterior mean of the vector's length
+  // (mean of a Rice distribution), not the length of the mean, which would read low wherever direction is unsure.
+  // The parameters in CFG.rc were fitted on held-out fixes (hide one in five, predict it from the rest).
+  // fixes: [{ t (s), x, y (m), spd (m/s or null), unc (m) }]  ->  { t, x, y, v, fix } per node (fix: index or -1)
+  function riceMean(m, s) {
+    if (s < 1e-9) return m;
+    const x = m * m / (4 * s * s);
+    let e0, e1;   // exp(-x) I0(x), exp(-x) I1(x): Abramowitz & Stegun 9.8.1-9.8.4
+    if (x < 3.75) { const u = (x / 3.75) ** 2, ex = Math.exp(-x);
+      e0 = ex * (1 + u * (3.5156229 + u * (3.0899424 + u * (1.2067492 + u * (0.2659732 + u * (0.0360768 + u * 0.0045813))))));
+      e1 = ex * x * (0.5 + u * (0.87890594 + u * (0.51498869 + u * (0.15084934 + u * (0.02658733 + u * (0.00301532 + u * 0.00032411))))));
+    } else { const u = 3.75 / x, r = 1 / Math.sqrt(x);
+      e0 = r * (0.39894228 + u * (0.01328592 + u * (0.00225319 + u * (-0.00157565 + u * (0.00916281 + u * (-0.02057706 + u * (0.02635537 + u * (-0.01647633 + u * 0.00392377))))))));
+      e1 = r * (0.39894228 + u * (-0.03988024 + u * (-0.00362018 + u * (0.00163801 + u * (-0.01031555 + u * (0.02282967 + u * (-0.02895312 + u * (0.01787654 + u * -0.00420059))))))));
+    }
+    return s * Math.sqrt(Math.PI / 2) * ((1 + 2 * x) * e0 + 2 * x * e1);
+  }
+  function reconstruct(fixes, C) {
+    const n = fixes.length;
+    // nodes: every fix, plus equal sub-steps of at most h seconds in between
+    const T = [], fixAt = [];
+    for (let i = 0; i < n; i++) {
+      if (i) { const dt = fixes[i].t - fixes[i - 1].t, m = Math.max(1, Math.round(dt / C.h)); for (let k = 1; k < m; k++) { T.push(fixes[i - 1].t + dt * k / m); fixAt.push(-1); } }
+      T.push(fixes[i].t); fixAt.push(i);
+    }
+    const M = T.length;
+    // per stretch: how lively (q), and the fastest the dog can have been if nothing is assumed beyond what was
+    // measured: the larger reading, or what covering the distance takes. A distance no dog could cover from
+    // those two readings with aMax of acceleration, or one between poorly rated fixes, is a position jump.
+    // (a fix without a reading borrows the nearest one for these checks; never as a measurement)
+    const near = fixes.map(f => f.spd);
+    for (let i = 1; i < n; i++) if (near[i] == null) near[i] = near[i - 1];
+    for (let i = n - 2; i >= 0; i--) if (near[i] == null) near[i] = near[i + 1];
+    const qOf = new Float64Array(M).fill(C.q), capOf = new Float64Array(M).fill(Infinity);
+    { let j = 0; for (let i = 1; i < n; i++) {
+      const a = fixes[i - 1], b = fixes[i], dt = b.t - a.t, d = Math.hypot(b.x - a.x, b.y - a.y), ra = near[i - 1], rb = near[i], both = ra != null && rb != null;
+      let c = d / dt;
+      if (both) { const vp = (ra + rb + C.aMax * dt) / 2; if (d > (2 * vp * vp - ra * ra - rb * rb) / (2 * C.aMax)) c = 0; }
+      if (both && (a.unc >= C.badUnc || b.unc >= C.badUnc)) c = 0;
+      const sl = Math.max(ra ?? c, rb ?? c, c), still = both && ra <= C.zupt && rb <= C.zupt && d < C.stillD;
+      const q = still ? C.qStill : C.qMin + C.qGain * sl * sl, cap = both && C.cap ? Math.max(ra, rb, C.capK * c) : Infinity;
+      while (fixAt[j] !== i) { if (j) { qOf[j] = q; if (fixAt[j] < 0) capOf[j] = cap; } j++; }
+      qOf[j] = q;
+    } }
+    const sdS = f => f.spd <= C.zupt ? C.sz : C.ss + C.ssRel * f.spd, sdP = f => Math.hypot(C.sp, C.kUnc * (f.unc || 0));
+    const wp = new Float64Array(n).fill(1), ws = new Float64Array(n).fill(1);
+    // direction of travel at each node, to start from: along the fixes around it
+    const ux = new Float64Array(M), uy = new Float64Array(M), capOn = new Uint8Array(M);
+    for (let j = 0; j < M; j++) { const i = fixAt[j]; if (i < 0) continue; const a = fixes[Math.max(0, i - 1)], b = fixes[Math.min(n - 1, i + 1)], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy); if (d > 1e-6) { ux[j] = dx / d; uy[j] = dy / d; } }
+    const mx = new Float64Array(M), vx = new Float64Array(M), my = new Float64Array(M), vy = new Float64Array(M), Pv = new Float64Array(M);
+    const fp = new Float64Array(M * 3), pp = new Float64Array(M * 3);   // filtered / predicted covariance [pos, pos-vel, vel]
+    const fmx = new Float64Array(M * 2), pmx = new Float64Array(M * 2), fmy = new Float64Array(M * 2), pmy = new Float64Array(M * 2);
+    for (let it = 0; it < C.iters; it++) {
+      // forward: Kalman filter
+      let P0 = 1e6, P1 = 0, P2 = 25, ax = fixes[0].x, bx = 0, ay = fixes[0].y, by = 0;   // nothing known about where the run starts
+      const velocity = (tx, ty, R) => {   // a measurement of the velocity vector, same for both axes
+        const S = P2 + R, k0 = P1 / S, k1 = P2 / S, ex = tx - bx, ey = ty - by;
+        ax += k0 * ex; bx += k1 * ex; ay += k0 * ey; by += k1 * ey;
+        const n0 = P0 - k0 * P1, n1 = P1 - k0 * P2, n2 = P2 - k1 * P2; P0 = n0; P1 = n1; P2 = n2;
+      };
+      for (let j = 0; j < M; j++) {
+        if (j) {
+          const dt = T[j] - T[j - 1], q = qOf[j];
+          ax += dt * bx; ay += dt * by;
+          const n0 = P0 + 2 * dt * P1 + dt * dt * P2 + q * dt * dt * dt / 3, n1 = P1 + dt * P2 + q * dt * dt / 2, n2 = P2 + q * dt;
+          P0 = n0; P1 = n1; P2 = n2;
+        }
+        pp[3 * j] = P0; pp[3 * j + 1] = P1; pp[3 * j + 2] = P2; pmx[2 * j] = ax; pmx[2 * j + 1] = bx; pmy[2 * j] = ay; pmy[2 * j + 1] = by;
+        const i = fixAt[j];
+        if (i >= 0) {
+          const f = fixes[i], sp = sdP(f), S = P0 + sp * sp / wp[i], k0 = P0 / S, k1 = P1 / S, ex = f.x - ax, ey = f.y - ay;
+          ax += k0 * ex; bx += k1 * ex; ay += k0 * ey; by += k1 * ey;
+          const n0 = P0 - k0 * P0, n1 = P1 - k0 * P1, n2 = P2 - k1 * P1; P0 = n0; P1 = n1; P2 = n2;
+          if (f.spd != null) { const still = f.spd <= C.zupt, s = sdS(f); if (still) velocity(0, 0, s * s / ws[i]); else if (ux[j] || uy[j]) velocity(f.spd * ux[j], f.spd * uy[j], s * s / ws[i]); }
+        } else if (capOn[j]) velocity(capOf[j] * ux[j], capOf[j] * uy[j], C.capS * C.capS);
+        fp[3 * j] = P0; fp[3 * j + 1] = P1; fp[3 * j + 2] = P2; fmx[2 * j] = ax; fmx[2 * j + 1] = bx; fmy[2 * j] = ay; fmy[2 * j + 1] = by;
+      }
+      // backward: Rauch-Tung-Striebel smoother
+      let S0 = fp[3 * M - 3], S1 = fp[3 * M - 2], S2 = fp[3 * M - 1];
+      mx[M - 1] = fmx[2 * M - 2]; vx[M - 1] = fmx[2 * M - 1]; my[M - 1] = fmy[2 * M - 2]; vy[M - 1] = fmy[2 * M - 1]; Pv[M - 1] = S2;
+      for (let j = M - 2; j >= 0; j--) {
+        const dt = T[j + 1] - T[j], F0 = fp[3 * j], F1 = fp[3 * j + 1], F2 = fp[3 * j + 2];
+        const q0 = pp[3 * j + 3], q1 = pp[3 * j + 4], q2 = pp[3 * j + 5], det = q0 * q2 - q1 * q1;
+        const a0 = F0 + dt * F1, a1 = F1, a2 = F1 + dt * F2, a3 = F2;
+        const g00 = (a0 * q2 - a1 * q1) / det, g01 = (a1 * q0 - a0 * q1) / det, g10 = (a2 * q2 - a3 * q1) / det, g11 = (a3 * q0 - a2 * q1) / det;
+        const dxp = mx[j + 1] - pmx[2 * j + 2], dxv = vx[j + 1] - pmx[2 * j + 3], dyp = my[j + 1] - pmy[2 * j + 2], dyv = vy[j + 1] - pmy[2 * j + 3];
+        mx[j] = fmx[2 * j] + g00 * dxp + g01 * dxv; vx[j] = fmx[2 * j + 1] + g10 * dxp + g11 * dxv;
+        my[j] = fmy[2 * j] + g00 * dyp + g01 * dyv; vy[j] = fmy[2 * j + 1] + g10 * dyp + g11 * dyv;
+        const d0 = S0 - q0, d1 = S1 - q1, d2 = S2 - q2;
+        const n0 = F0 + g00 * g00 * d0 + 2 * g00 * g01 * d1 + g01 * g01 * d2;
+        const n1 = F1 + g00 * g10 * d0 + (g00 * g11 + g01 * g10) * d1 + g01 * g11 * d2;
+        const n2 = F2 + g10 * g10 * d0 + 2 * g10 * g11 * d1 + g11 * g11 * d2;
+        S0 = n0; S1 = n1; S2 = n2; Pv[j] = S2;
+      }
+      if (it === C.iters - 1) break;
+      // re-linearise (directions) and re-weight (how far each measurement is believed)
+      for (let j = 0; j < M; j++) {
+        const i = fixAt[j], sv = Math.hypot(vx[j], vy[j]);
+        if (sv > 0.05) { ux[j] = vx[j] / sv; uy[j] = vy[j] / sv; }
+        if (i < 0) { capOn[j] = sv > capOf[j] && sv > 0.05 ? 1 : 0; continue; }
+        const f = fixes[i], sp = sdP(f);
+        wp[i] = (C.nuP + 2) / (C.nuP + ((f.x - mx[j]) ** 2 + (f.y - my[j]) ** 2) / (sp * sp));
+        if (f.spd != null) { const s = sdS(f); ws[i] = (C.nuS + 1) / (C.nuS + (sv - (f.spd <= C.zupt ? 0 : f.spd)) ** 2 / (s * s)); }
+      }
+    }
+    const v = new Float64Array(M);
+    for (let j = 0; j < M; j++) v[j] = riceMean(Math.hypot(vx[j], vy[j]), Math.sqrt(Math.max(0, Pv[j])));
+    return { t: T, x: mx, y: my, v, fix: fixAt };
+  }
 
   // ---------- one continuous track (an activity) ----------
   function analyzeTrack(pts) {
@@ -177,58 +294,33 @@ const Engine = (() => {
     for (let k = 1; k < steps.length; k++) if (steps[k - 1].drive && tail(steps[k])) steps[k].vehicle = steps[k].drive = true;
     for (let k = steps.length - 2; k >= 0; k--) if (steps[k + 1].drive && tail(steps[k])) steps[k].vehicle = steps[k].drive = true;
 
-    // ---- speed, fused from the two things the collar measures ----
-    // Every fix carries the collar's own speed reading (Doppler: instantaneous, untouched by position error), and
-    // every step has the straight-line distance between two fixes (an average, untouched by a shaking collar).
-    // The curve goes through the readings; inside a step it bulges or dips, along the smoothest curve that can (a
-    // parabola), until its average agrees with the distance covered. GPS error is removed where it arises instead
-    // of by blurring everything: position jitter is subtracted from the step length, a step no dog could have run
-    // is a position jump and is ignored, and a reading that the ground covered around it cannot support is the
-    // collar shaking and is capped. Without readings (older GPX files) the smoothed speed above is kept.
+    // ---- rebuild the motion on every run of closely spaced fixes outside the car (see reconstruct) ----
+    // Each such step then carries its seconds: [{ t, x, y, v at the end of the second, dt, vv: mean speed in it }].
     const rdOf = p => p.spd != null && isFinite(p.spd) && p.spd >= 0 ? p.spd : null;
-    const fused = denseDts.length > 0 && pts.filter(p => rdOf(p) != null).length >= n * 0.5;
-    const vf = v.map((x, i) => isFinite(x) ? x : (steps[i - 1] || steps[i] || { v: 0 }).v);
-    for (const s of steps) { s.vf = s.v; s.vmid = null; }
-    if (fused) {
-      const K = CFG.fuseCurve;
-      const rawD = k => Math.hypot(raw[k + 1].x - raw[k].x, raw[k + 1].y - raw[k].y);   // step k joins fix k and k + 1
-      const dn = k => k >= 0 && k < steps.length && steps[k].dense;
-      const clear = (d, noise) => Math.sqrt(Math.max(0, d * d - noise * noise));
-      // the curve's value at each fix: the reading (or, where one is missing, what the two steps around it say)
-      const rd = pts.map(rdOf);
-      for (let i = 0; i < n; i++) {
-        const ks = [i - 1, i].filter(dn);
-        if (!ks.length) continue;
-        vf[i] = rd[i] != null ? rd[i] : K * ks.reduce((a, k) => a + clear(rawD(k), CFG.fuseNoise), 0) / ks.reduce((a, k) => a + steps[k].dt, 0);
+    const fromCollar = p => !p.src || p.src === 'GPS';   // fixes borrowed from the phone say where the phone was
+    const nodeOf = new Array(n).fill(null);
+    for (const s of steps) { s.rc = null; s.vf = s.v; }
+    for (let k = 0; k < steps.length;) {
+      const close = s => s.dense && !s.vehicle && s.dt <= CFG.rc.maxDt;
+      if (!close(steps[k])) { k++; continue; }
+      let e = k; while (e < steps.length && close(steps[e])) e++;   // steps k..e-1 join fixes k..e
+      const fx = []; let rdN = 0;
+      for (let i = k; i <= e; i++) { const p = pts[i], g = fromCollar(p), r = g ? rdOf(p) : null; if (r != null) rdN++; fx.push({ t: t[i], x: raw[i].x, y: raw[i].y, spd: r, unc: g ? (p.acc || 0) : Math.max(p.acc || 0, 30) }); }
+      fx[0].unc = Math.max(fx[0].unc, CFG.rc.firstUnc);
+      if (fx.length >= CFG.rc.minFixes && rdN >= fx.length * 0.5) {
+        const o = reconstruct(fx, CFG.rc);
+        let j = 0;
+        for (let i = k; i <= e; i++) {
+          const j0 = j; while (o.fix[j] !== i - k) j++;
+          nodeOf[i] = { x: o.x[j], y: o.y[j], v: o.v[j] };
+          if (i > k) { const sub = []; for (let m = j0 + 1; m <= j; m++) sub.push({ t: o.t[m], x: o.x[m], y: o.y[m], v: o.v[m], dt: o.t[m] - o.t[m - 1], vv: (o.v[m] + o.v[m - 1]) / 2 }); steps[i - 1].rc = sub; }
+        }
       }
-      // a lone high reading has to be backed by ground covered around it; otherwise it is the collar swinging
-      if (CFG.fuseSpike) for (let i = 1; i < n - 1; i++) {
-        if (!dn(i - 1) || !dn(i) || rd[i] == null || rd[i - 1] == null || rd[i + 1] == null) continue;
-        const a = rd[i - 1], b = rd[i + 1], r = rd[i], dl = steps[i - 1].dt, dr = steps[i].dt;
-        if (r < 2 || r < 1.5 * Math.max(a, b)) continue;
-        const room = CFG.fuseSpike * K * (rawD(i - 1) + rawD(i)) + 1;
-        if ((a + r) / 2 * dl + (r + b) / 2 * dr > room) vf[i] = Math.max(a, b, (2 * room - a * dl - b * dr) / (dl + dr));
-      }
-      // how much farther (+) or less far (-) the dog got on each step than a straight line between the two readings says
-      const ex = steps.map((s, k) => {
-        if (!s.dense) return null;
-        const a = vf[k], b = vf[k + 1], d = rawD(k);
-        const vp = (a + b + CFG.fuseAcc * s.dt) / 2, most = (2 * vp * vp - a * a - b * b) / (2 * CFG.fuseAcc);   // farthest a dog gets
-        if (d > most || pts[k].acc >= CFG.fuseBadFix || pts[k + 1].acc >= CFG.fuseBadFix) return 0;
-        return K * clear(d, a <= 0.15 && b <= 0.15 ? CFG.fuseRest : CFG.fuseNoise) - (a + b) / 2 * s.dt;
-      });
-      steps.forEach((s, k) => {
-        if (!s.dense) return;
-        // a fix logged a moment early or late makes one step too long and the next too short: let neighbours cancel
-        let e = ex[k];
-        const l = ex[k - 1] || 0, r = ex[k + 1] || 0;
-        e = e > 0 ? Math.max(0, e + CFG.fuseShare * (Math.min(0, l) + Math.min(0, r)) / 2) : Math.min(0, e + CFG.fuseShare * (Math.max(0, l) + Math.max(0, r)) / 2);
-        let D = e / s.dt;
-        if (D < 0) D *= CFG.fuseDip;
-        const trap = (vf[k] + vf[k + 1]) / 2;
-        s.vmid = Math.max(0, trap + 1.5 * D); s.vf = Math.max(0, trap + D);
-      });
+      k = e;
     }
+    const rebuilt = steps.some(s => s.rc);
+    // ground covered counts while the dog is moving, not while the estimate hovers around zero at rest
+    const lenOf = s => s.rc.reduce((a, u) => a + (u.vv >= CFG.restV ? u.vv * u.dt : 0), 0);
 
     // distance with anchor hysteresis
     const cum = new Array(n).fill(0);
@@ -237,6 +329,7 @@ const Engine = (() => {
       const p = sm[s.i];
       if (s.gap) { anchor = p; }
       else if (s.vehicle) { vehDist += s.d; anchor = p; }
+      else if (s.rc) { total += lenOf(s); anchor = p; }
       else if (s.dense) { const dd = dist(anchor, p); if (dd >= CFG.anchor) { total += dd; anchor = p; } }
       else { if (s.d >= CFG.sparseJitter) total += s.d; anchor = p; }
       cum[s.i] = total;
@@ -248,7 +341,12 @@ const Engine = (() => {
     for (const s of steps) {
       if (s.gap) { gapTime += s.dt; s.zone = -1; continue; }
       if (s.vehicle) { vehTime += s.dt; s.zone = -2; continue; }
-      s.zone = zoneOf(s.vf);
+      if (s.rc) {   // second by second
+        let len = 0;
+        for (const u of s.rc) { const z = zoneOf(u.vv); zoneTime[z] += u.dt; if (z > 0) moving += u.dt; len += u.vv * u.dt; }
+        s.vf = len / s.dt; s.zone = zoneOf(s.vf); continue;
+      }
+      s.zone = zoneOf(s.v);
       zoneTime[s.zone] += s.dt;
       if (s.zone > 0) moving += s.dt;
     }
@@ -275,49 +373,38 @@ const Engine = (() => {
     for (const s of steps) if (s.vehicle) { vehPoint[s.i] = vehPoint[s.i - 1] = true; }
     for (let i = 0; i < n; i++) if (!vehPoint[i] && isFinite(v[i]) && v[i] > maxV) { maxV = v[i]; maxAt = pts[i].t; }
     if (!denseDts.length) for (const s of steps) if (!s.vehicle && !s.gap && s.v > maxV) { maxV = s.v; maxAt = pts[s.i].t; }
-    // The smoothed speed above flattens a few-second sprint to about two thirds of its real peak. When the tracker
-    // also logged its own speed readings (m/s), take the fastest >= peakWin s stretch on which both agree:
-    // straight-line distance between the raw fixes, and the median reading inside it. Each source alone has
-    // outliers (GPS jumps; single readings that spike), so the lower of the two is used.
-    if (denseDts.length && pts.some(p => p.spd != null)) {
-      let best = 0, bestAt = null;
-      for (let i = 0; i < n - 1; i++) {
-        if (vehPoint[i]) continue;
-        for (let j = i + 1; j < n; j++) {
-          if (t[j] - t[j - 1] > CFG.denseDt || vehPoint[j]) break;
-          const T = t[j] - t[i];
-          if (T < CFG.peakWin) continue;
-          const rd = [];
-          for (let q = i + 1; q <= j; q++) if (isFinite(pts[q].spd)) rd.push(pts[q].spd);
-          if (rd.length) {
-            rd.sort((x, y) => x - y);
-            const vv = Math.min(hav(pts[i], pts[j]) / T, rd[(rd.length - 1) >> 1]);
-            if (vv > best) { best = vv; bestAt = (pts[i].t + pts[j].t) / 2; }
-          }
-          break;
-        }
-      }
-      if (best > 0) { maxV = best; maxAt = bestAt; }
+    // where the motion was rebuilt, top speed is simply its fastest instant
+    if (rebuilt) {
+      maxV = 0; maxAt = null;
+      nodeOf.forEach((q, i) => { if (q && q.v > maxV) { maxV = q.v; maxAt = pts[i].t; } });
+      for (const s of steps) if (s.rc) for (const u of s.rc) if (u.v > maxV) { maxV = u.v; maxAt = Math.round(u.t * 1000); }
     }
 
-    // sprints: runs of dense steps at sprintV or faster. Same idea as top speed: a step counts when both the
-    // raw fixes and the tracker's own reading say so (smoothed speed when there are no readings). One slower
-    // step inside a run is bridged if the dog was still at least trotting.
+    // sprints: stretches of the rebuilt motion at sprintV or faster for at least sprintMin; up to two slower
+    // seconds in between are bridged if the dog was still at least trotting
     const sprints = [];
-    if (denseDts.length) {
-      let cur = null, lag = null;
-      const close = () => { if (cur && cur.dur >= CFG.sprintMin) sprints.push(cur); cur = null; lag = null; };
+    if (rebuilt) {
+      let cur = null, lagT = 0, lagD = 0;
+      const close = () => { if (cur && cur.dur >= CFG.sprintMin) sprints.push(cur); cur = null; lagT = lagD = 0; };
+      for (const s of steps) {
+        if (!s.rc) { close(); continue; }
+        for (const u of s.rc) {
+          if (u.vv >= CFG.sprintV) {
+            if (!cur) cur = { t0: Math.round((u.t - u.dt) * 1000), t1: 0, dur: 0, dist: 0, vmax: 0 };
+            cur.dur += lagT + u.dt; cur.dist += lagD + u.vv * u.dt; lagT = lagD = 0; cur.t1 = Math.round(u.t * 1000); cur.vmax = Math.max(cur.vmax, u.v);
+          } else if (cur && u.vv >= CFG.sprintKeep && lagT + u.dt <= 2.01) { lagT += u.dt; lagD += u.vv * u.dt; }
+          else close();
+        }
+      }
+      close();
+    } else if (denseDts.length) {   // no readings: the smoothed speed has to do
+      let cur = null;
+      const close = () => { if (cur && cur.dur >= CFG.sprintMin) sprints.push(cur); cur = null; };
       for (const s of steps) {
         const i = s.i;
-        if (!s.dense || vehPoint[i] || vehPoint[i - 1]) { close(); continue; }
-        const raw = hav(pts[i - 1], pts[i]) / s.dt, rd = pts[i].spd;
-        const sv = isFinite(rd) ? Math.min(raw, rd) : s.v;
-        if (sv >= CFG.sprintV) {
-          if (!cur) cur = { t0: pts[i - 1].t, t1: pts[i].t, dur: 0, dist: 0, vmax: 0 };
-          if (lag) { cur.dur += lag.dt; cur.dist += lag.d; lag = null; }
-          cur.t1 = pts[i].t; cur.dur += s.dt; cur.dist += sv * s.dt; cur.vmax = Math.max(cur.vmax, sv);
-        } else if (cur && !lag && Math.max(raw, isFinite(rd) ? rd : 0) >= CFG.sprintKeep) lag = { dt: s.dt, d: sv * s.dt };
-        else close();
+        if (!s.dense || vehPoint[i] || vehPoint[i - 1] || s.v < CFG.sprintV) { close(); continue; }
+        if (!cur) cur = { t0: pts[i - 1].t, t1: pts[i].t, dur: 0, dist: 0, vmax: 0 };
+        cur.t1 = pts[i].t; cur.dur += s.dt; cur.dist += s.v * s.dt; cur.vmax = Math.max(cur.vmax, s.v);
       }
       close();
     }
@@ -368,16 +455,31 @@ const Engine = (() => {
 
     // samples for charts & map
     const samples = pts.map((p, i) => {
-      const ll = P.inv(sm[i].x, sm[i].y);
+      const nd = nodeOf[i], ll = nd ? P.inv(nd.x, nd.y) : P.inv(sm[i].x, sm[i].y);
       const st = i > 0 ? steps[i - 1] : steps[0];
       return {
         t: p.t, lat: ll.lat, lon: ll.lon, rawLat: p.lat, rawLon: p.lon,
-        v: fused && st && (st.dense || (steps[i] && steps[i].dense)) ? vf[i] : isFinite(v[i]) && st && st.dense ? v[i] : (st ? st.v : 0),
-        vmid: i > 0 && st.dense ? st.vmid : null,   // speed halfway back to the previous sample
+        v: nd ? nd.v : isFinite(v[i]) && st && st.dense ? v[i] : (st ? st.v : 0),
         zone: st ? st.zone : 0, dense: st ? st.dense : false,
         vehicle: vehPoint[i], d: cum[i], ele: eleS[i], spd: p.spd,
       };
     });
+    // the same, with the rebuilt seconds between the fixes: what the chart and the map draw
+    let path = samples;
+    if (rebuilt) {
+      path = [];
+      samples.forEach((q, i) => {
+        const s = i ? steps[i - 1] : null;
+        if (!s || !s.rc) { path.push(q); return; }
+        let d = cum[i - 1];
+        s.rc.forEach((u, m) => {
+          if (u.vv >= CFG.restV) d += u.vv * u.dt;
+          if (m === s.rc.length - 1) { path.push({ ...q, zone: zoneOf(u.vv) }); return; }
+          const ll = P.inv(u.x, u.y);
+          path.push({ t: Math.round(u.t * 1000), lat: ll.lat, lon: ll.lon, v: u.v, zone: zoneOf(u.vv), dense: true, vehicle: false, d, ele: null, spd: null });
+        });
+      });
+    }
     const denseShare = steps.length ? steps.filter(s => s.dense).reduce((a, s) => a + s.dt, 0) / Math.max(1, t[n - 1] - t[0]) : 0;
 
     return {
@@ -385,7 +487,7 @@ const Engine = (() => {
       medianDt: median(dts), denseMedianDt: median(denseDts), denseShare,
       distance: total, movingTime: moving, avgMoving: moving > 0 ? total / moving : 0,
       maxV, maxAt, sprints, zoneTime, vehicleTime: vehTime, vehicleDist: vehDist, gapTime,
-      pauses, splits, splitLen: L, elev, samples, vsteps: steps.map(s => !!s.drive),
+      pauses, splits, splitLen: L, elev, samples, path, rebuilt, vsteps: steps.map(s => !!s.drive),
       rawDistance: pts.reduce((a, p, i) => i ? a + hav(pts[i - 1], p) : 0, 0),
     };
   }
@@ -528,7 +630,7 @@ const Engine = (() => {
   // net cost of locomotion for dogs (Taylor, Heglund & Maloiy 1982): 10.7·M^-0.316 J/(kg·m)
   const kcal = (meters, kg) => kg > 0 ? 10.7 * Math.pow(kg, 0.684) * meters / 4184 : null;
 
-  return { CFG, ZONES, parseGPX, clean, analyzeTrack, analyzeAll, summarize, findHome, hav, kcal };
+  return { CFG, ZONES, parseGPX, clean, analyzeTrack, analyzeAll, summarize, findHome, hav, kcal, reconstruct };
 })();
 /* ENGINE END */
 if (typeof module !== 'undefined') module.exports = Engine;

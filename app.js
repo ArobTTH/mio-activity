@@ -12,7 +12,7 @@ const standalone = navigator.standalone === true || matchMedia('(display-mode: s
 // ---------- settings ----------
 const KEY_S = 'mio.settings.v1';
 const DEFAULTS = { name: 'Mio', weight: '', goalKm: 2, goalMin: 60, goalWalks: 2, tz: '', mapProvider: 'esri', gkey: '', base: 'map', hideA2HS: false, ghRepo: 'ArobTTH/mio-data', ghToken: '', lastSync: 0, placeLookup: true, speedUnit: 'kmh' };
-const KEY_SHA = 'mio.sync.shas.v2'; // v2: fixes are stored with the collar's accuracy rating, so every day is fetched once more
+const KEY_SHA = 'mio.sync.shas.v3'; // v3: fixes are stored with the collar's accuracy rating and their source, so every day is fetched once more
 const ls = {
   get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } },
@@ -61,8 +61,8 @@ const DB = (() => {
     clear: () => db ? run('readwrite', st => st.clear()) : (mem.clear(), Promise.resolve()),
   };
 })();
-const pack = pts => pts.map(p => [p.t, +p.lat.toFixed(6), +p.lon.toFixed(6), p.ele == null ? null : Math.round(p.ele * 10) / 10, p.spd, p.acc ?? null]);
-const unpack = a => a.map(r => ({ t: r[0], lat: r[1], lon: r[2], ele: r[3], spd: r[4], acc: r[5] ?? null }));
+const pack = pts => pts.map(p => [p.t, +p.lat.toFixed(6), +p.lon.toFixed(6), p.ele == null ? null : Math.round(p.ele * 10) / 10, p.spd, p.acc ?? null, p.src ?? null]);
+const unpack = a => a.map(r => ({ t: r[0], lat: r[1], lon: r[2], ele: r[3], spd: r[4], acc: r[5] ?? null, src: r[6] ?? null }));
 
 // ---------- time (tz offsets cached per hour; all "local" math uses UTC getters on shifted dates) ----------
 const sysTz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } })();
@@ -121,6 +121,7 @@ const isDark = () => { const th = document.documentElement.dataset.theme; return
 // ---------- data ----------
 const D = { files: [], synced: [], health: new Map(), names: [], places: new Map(), demo: false, A: null, days: new Map(), acts: [], byId: new Map() };
 const isWalk = a => a.distance >= 50 && a.vehicleTime < a.duration * 0.5;
+const trk = a => a.path || a.samples;   // the rebuilt motion, second by second where there was live tracking
 
 function analyze(points) {
   D.A = E.analyzeAll(points);
@@ -206,7 +207,7 @@ async function pullSync({ quiet = true } = {}) {
         const blob = await ghApi(`/repos/${S.ghRepo}/git/blobs/${e.sha}`);
         const j = JSON.parse(b64text(blob.content));
         if (e.path.startsWith('days/')) {
-          const pts = (j.points || []).filter(p => Array.isArray(p) && p.length >= 3).map(p => [p[0], p[1], p[2], p[3] ?? null, p[4] ?? null, p[5] ?? null]);
+          const pts = (j.points || []).filter(p => Array.isArray(p) && p.length >= 3).map(p => [p[0], p[1], p[2], p[3] ?? null, p[4] ?? null, p[5] ?? null, p[7] ?? null]);
           if (pts.length) { await DB.put({ id: 'sync:' + j.day, kind: 'sync', name: 'Tractive ' + j.day, added: Date.now(), count: pts.length, creator: 'Tractive 自动同步', first: pts[0][0], last: pts[pts.length - 1][0], pts }); days++; }
         } else {
           await DB.put({ id: 'health:' + j.day, kind: 'health', day: j.day, fetched: j.fetched, data: j.data });
@@ -700,7 +701,7 @@ function viewWalk(id) {
       ${stat('海拔变化', a.elev ? `+${Math.round(a.elev.gain)}<span class="u">m</span>` : '—', a.elev ? 'GPS 估算，误差大' : '没有海拔数据')}
     </div></section>
     <section class="card" style="padding:8px"><div class="map" id="wMap"></div></section>
-    <section class="card"><h2>速度</h2><p class="hint">项圈测的瞬时速度，用 GPS 位移校正，不做平滑。时间长的运动里，粗线是平均速度，细线是当时最快的一刻。圆点是最高速度（最快的 4 秒），瞬间的尖峰会比它高。左右滑动可以在地图上看 ${esc(S.name)} 当时的位置</p><div class="chart" id="speed"></div><div class="readout" id="speedRO">&nbsp;</div>
+    <section class="card"><h2>速度</h2><p class="hint">每一秒的速度，由项圈的速度读数和 GPS 位置一起还原出来。时间长的运动里，粗线是平均速度，细线是当时最快的一刻。圆点是最高速度。左右滑动可以在地图上看 ${esc(S.name)} 当时的位置</p><div class="chart" id="speed"></div><div class="readout" id="speedRO">&nbsp;</div>
       <div class="legend">${E.ZONES.map((z, i) => `<span><i class="line" style="background:${ZC[i]}"></i>${z.name}</span>`).join('')}${a.vehicleTime ? '<span><i class="line" style="background:var(--veh)"></i>乘车</span>' : ''}</div></section>
     <section class="card"><h2>步态分布</h2><p class="hint">各速度区间累计的时间（${spU()}）</p>${zonesHTML(a)}</section>
     <section class="card"><h2>分段</h2><p class="hint">每 ${a.splitLen >= 1000 ? a.splitLen / 1000 + ' km' : a.splitLen + ' m'} 一段，用时包含停顿</p>${splitsHTML(a)}</section>`;
@@ -723,10 +724,8 @@ function splitsHTML(a) {
 function drawSpeed(a, onHover) {
   const el = $('#speed'); if (!el) return;
   const W = Math.max(280, el.clientWidth), H = 200, pl = 30, pr = 34, pt = 20, pb = 24;
-  const s = a.samples, t0 = s[0].t, t1 = s[s.length - 1].t, K = SPK();
-  // the curve: every sample, plus the value halfway to the previous one where the engine worked it out
-  const cp = [];
-  s.forEach((q, i) => { if (i && q.vmid != null && !q.vehicle && !s[i - 1].vehicle) cp.push({ t: (s[i - 1].t + q.t) / 2, v: q.vmid, q }); cp.push({ t: q.t, v: q.vehicle ? 0 : q.v, q, node: true }); });
+  const s = trk(a), t0 = s[0].t, t1 = s[s.length - 1].t, K = SPK();
+  const cp = s.map(q => ({ t: q.t, v: q.vehicle ? 0 : q.v, q, node: true }));
   const top = Math.max(a.maxV, ...cp.map(c => c.v)) * K * 1.06;
   const vmax = [5, 10, 15, 20, 25, 30, 40, 50, 60, 80].find(x => x >= top) || niceMax(top);
   const X = t => pl + (t - t0) / Math.max(1, t1 - t0) * (W - pl - pr);
@@ -778,7 +777,7 @@ function drawSpeed(a, onHover) {
     }
     flush();
   }
-  // the dot marks the top speed as the app counts it: the fastest 4 s that both the fixes and the readings confirm
+  // the dot marks the top speed: the fastest instant of the rebuilt motion
   if (a.maxAt) { const x = X(a.maxAt), y = Y(a.maxV); g += `<circle cx="${x}" cy="${y}" r="4" style="fill:var(--ink);stroke:var(--surface)" stroke-width="2"/><text x="${Math.min(W - pr - 52, x + 7)}" y="${Math.max(pt + 2, y - 7)}" style="fill:var(--ink-2);font-size:11px;paint-order:stroke;stroke:var(--surface);stroke-width:3px;stroke-linejoin:round">最高 ${spd(a.maxV)}</text>`; }
   g += `<line id="sX" y1="${pt}" y2="${H - pb}" style="display:none;stroke:var(--ink-2)" stroke-width="1"/><circle id="sDot" r="4.5" style="display:none;fill:var(--ink);stroke:var(--surface)" stroke-width="2"/>`;
   g += `<rect id="sHit" x="${pl}" y="0" width="${W - pl - pr}" height="${H}" fill="transparent"/></svg>`;
@@ -839,9 +838,9 @@ function leafletMap(el, a) {
   } });
   new Sw({ position: 'topright' }).addTo(map);
   setTiles();
-  const ll = a.samples.map(s => [s.lat, s.lon]);
+  const ll = trk(a).map(s => [s.lat, s.lon]);
   L.polyline(ll, { className: 'trk casing', weight: 8, interactive: false }).addTo(map);
-  for (const r of runs(a.samples)) L.polyline(r.pts.map(s => [s.lat, s.lon]), { className: 'trk ' + r.cls, weight: 5, interactive: false }).addTo(map);
+  for (const r of runs(trk(a))) L.polyline(r.pts.map(s => [s.lat, s.lon]), { className: 'trk ' + r.cls, weight: 5, interactive: false }).addTo(map);
   const s0 = a.samples[0], s1 = a.samples[a.samples.length - 1];
   L.circleMarker([s1.lat, s1.lon], { radius: 6, weight: 2, className: 'mk-end' }).bindTooltip(`终点 ${hm(s1.t)}`, { direction: 'top' }).addTo(map);
   L.circleMarker([s0.lat, s0.lon], { radius: 6, weight: 2, className: 'mk-start' }).bindTooltip(`起点 ${hm(s0.t)}`, { direction: 'top' }).addTo(map);
@@ -921,8 +920,8 @@ async function googleMap(el, a) {
   map.controls[g.ControlPosition.TOP_LEFT].push(sw);
   const ll = s => ({ lat: s.lat, lng: s.lon });
   const col = { '-2': cssVar('--veh'), 0: cssVar('--z0'), 1: cssVar('--z1'), 2: cssVar('--z2'), 3: cssVar('--z3'), 4: cssVar('--z4') };
-  new g.Polyline({ map, path: a.samples.map(ll), strokeColor: '#000000', strokeOpacity: isDark() ? 0.6 : 0.38, strokeWeight: 9, clickable: false, zIndex: 1 });
-  for (const r of runs(a.samples)) {
+  new g.Polyline({ map, path: trk(a).map(ll), strokeColor: '#000000', strokeOpacity: isDark() ? 0.6 : 0.38, strokeWeight: 9, clickable: false, zIndex: 1 });
+  for (const r of runs(trk(a))) {
     const c = col[r.zone] || col[1];
     const dashed = r.zone === -2;
     new g.Polyline({
@@ -1004,7 +1003,7 @@ function fitter(samples, W, H, pad) {
   return p => [p.lon * k * sc + ox, -p.lat * sc + oy];
 }
 const pathOf = (pts, f, maxN = 300) => { const st = Math.max(1, Math.floor(pts.length / maxN)); return pts.filter((_, i) => i % st === 0 || i === pts.length - 1).map((p, i) => { const [x, y] = f(p); return `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`; }).join(''); };
-const inSpan = (a, t0, t1) => a.samples.filter(q => q.t >= t0 && q.t <= t1);
+const inSpan = (a, t0, t1) => trk(a).filter(q => q.t >= t0 && q.t <= t1);
 function vizRoute(a, sprints, W = 300, H = 150) {
   // the whole outing as a line; with sprints, a faint line and the fast stretches drawn on top
   const f = fitter(a.samples, W, H, 8);
@@ -1299,7 +1298,7 @@ function viewRecords() {
   root.innerHTML = banners() + head(`${S.name} 的个人最佳`, '纪录') + ringsCard +
     `<h2 class="sec-title">个人纪录<small>点奖章看详情</small></h2><div class="awards">${recs.map(awardTile).join('')}</div>` +
     `<h2 class="sec-title">成就<small>已获得 ${got.length} / ${ach.length}</small></h2><div class="awards">${ach.map(awardTile).join('')}</div>` + clockCard +
-    `<p class="group-foot" style="margin-top:4px">冲刺：至少 ${E.CFG.sprintMin} 秒都快过 ${Math.round(E.CFG.sprintV * SPK())} ${spU()}，速度要定位和项圈测速都认可。速度纪录只算打开 LIVE 的运动。</p>`;
+    `<p class="group-foot" style="margin-top:4px">速度、距离和冲刺都来自还原出来的运动：用项圈的速度读数和 GPS 位置一起，算出每一秒最可能的位置和速度。冲刺：至少 ${E.CFG.sprintMin} 秒都快过 ${Math.round(E.CFG.sprintV * SPK())} ${spU()}。速度纪录只算打开 LIVE 的运动。</p>`;
   root.querySelectorAll('[data-rmode]').forEach(b => b.addEventListener('click', () => { recRingMode = b.dataset.rmode; root.querySelectorAll('[data-rmode]').forEach(x => x.setAttribute('aria-pressed', String(x === b))); $('#kring').innerHTML = ringsBody(); }));
   root.querySelectorAll('[data-award]').forEach(b => b.addEventListener('click', () => { const o = awards.get(b.dataset.award); if (o) awardSheet(o); }));
 }
