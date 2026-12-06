@@ -434,3 +434,5 @@ dialog.awardsheet { max-height: 88vh; overflow-y: auto; }
 .pill.gold + .pill.gold { margin-top: 6px; }
 .sh-medal:focus { outline: none; }
 .catbar button:disabled { opacity: .45; }
+.placebtn { display: inline-flex; align-items: center; gap: 4px; min-width: 0; border: 0; background: none; color: inherit; font: inherit; padding: 4px 0; -webkit-tap-highlight-color: transparent; }
+.placebtn svg:last-child { width: 14px; height: 14px; color: var(--muted); margin-left: 2px; }

@@ -119,7 +119,7 @@ const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(
 const isDark = () => { const th = document.documentElement.dataset.theme; return th === 'dark' || (th !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches); };
 
 // ---------- data ----------
-const D = { files: [], synced: [], health: new Map(), names: [], places: new Map(), demo: false, A: null, days: new Map(), acts: [], byId: new Map() };
+const D = { files: [], synced: [], health: new Map(), names: [], places: new Map(), placeNames: new Map(), demo: false, A: null, days: new Map(), acts: [], byId: new Map() };
 const isWalk = a => a.distance >= 50 && a.vehicleTime < a.duration * 0.5;
 const trk = a => a.path || a.samples;   // the rebuilt motion, second by second where there was live tracking
 
@@ -168,6 +168,7 @@ async function loadData() {
   D.health = new Map(all.filter(r => r.kind === 'health').map(r => [r.day, r]));
   D.names = all.filter(r => r.kind === 'name' && r.name);
   D.places = new Map(all.filter(r => r.kind === 'place').map(r => [r.cell, r]));
+  D.placeNames = new Map(all.filter(r => r.kind === 'placename' && r.name).map(r => [r.key, r.name]));
   D.files = recs.filter(r => r.kind !== 'sync').map(({ pts, ...m }) => m).sort((a, b) => a.first - b.first);
   D.synced = recs.filter(r => r.kind === 'sync').map(({ pts, ...m }) => m).sort((a, b) => a.first - b.first);
   if (!S.goalMinCustom) {
@@ -299,15 +300,16 @@ function inPoly(geo, lon, lat) {
   return c;
 }
 const inPlace = (rec, q) => rec.geo ? inPoly(rec.geo, q.lon, q.lat) : rec.bbox && rec.bbox.length === 4 && q.lat >= rec.bbox[0] && q.lat <= rec.bbox[1] && q.lon >= rec.bbox[2] && q.lon <= rec.bbox[3];
+const placeKey = rec => (rec.bbox || []).map(x => (+x).toFixed(5)).join(',') || rec.cell;
 function placeOf(a) {
   if (a._p !== undefined) return a._p;
   const rec = D.places.get(cellOf(feats(a).mid));
   if (!rec) return null; // not looked up yet
   let p = null;
   if (rec.ok && rec.name && a.samples.filter(q => inPlace(rec, q)).length >= a.samples.length * 0.5) {
-    const dog = rec.type === 'dog_park';
-    const bare = dog ? rec.name.replace(/\s*(dog\s*park|狗公园)\s*$/i, '').trim() : '';
-    p = { name: rec.name, dog, short: dog ? '狗公园' : rec.name.length <= 16 ? rec.name : '公园', label: bare && bare !== rec.name ? bare + ' 狗公园' : rec.name };
+    const dog = rec.type === 'dog_park', key = placeKey(rec), own = D.placeNames.get(key), name = own || rec.name;   // your own name for the place wins
+    const bare = dog ? name.replace(/\s*(dog\s*park|狗公园)\s*$/i, '').trim() : '';
+    p = { name, dog, key, own: !!own, mapName: rec.name, unnamed: !!rec.unnamed, short: dog ? '狗公园' : name.length <= 16 ? name : '公园', label: bare && bare !== name ? bare + ' 狗公园' : name };
   }
   return (a._p = p);
 }
@@ -334,7 +336,30 @@ function refreshNames() {
   const bar = root.querySelector('[data-wf="park"]');
   if (bar) { const n = D.acts.filter(x => placeOf(x)?.dog).length; if (walkFilter === 'park' || String(n) !== bar.querySelector('small').textContent) { const y = scrollY; viewWalks(); scrollTo(0, y); } }
 }
-const placeLine = a => { const p = placeOf(a); return p ? `${IC.pin}<span>${esc(p.name)}</span><small>© OpenStreetMap</small>` : nearHome(a) ? `${IC.pin}<span>家附近</span>` : ''; };
+const placeLine = a => { const p = placeOf(a); return p ? `<button type="button" class="placebtn" data-place-edit aria-label="改地点的名字">${IC.pin}<span>${esc(p.name)}</span>${IC.edit}</button><small>${p.own ? '你起的名字' : '© OpenStreetMap'}</small>` : nearHome(a) ? `${IC.pin}<span>家附近</span>` : ''; };
+// name a place yourself: the map often has no name, or not the one you use; it then applies to every visit there
+function placeBox(a) {
+  const p = placeOf(a); if (!p) return;
+  const d = document.createElement('dialog');
+  d.className = 'namebox';
+  d.innerHTML = `<form><h3 tabindex="-1" autofocus>这个地方叫什么</h3>
+    <input id="plIn" maxlength="40" autocomplete="off" enterkeyhint="done" value="${esc(p.name)}" aria-label="地点名称">
+    <p class="hint">${p.unnamed ? '地图上这个狗公园没有名字，所以先用了所在的城市。' : `地图上的名字是「${esc(p.mapName)}」。`}这里填的名字会用在所有在这个地方的运动上，以后去也一样。${p.dog ? '名字里带不带「Dog Park」都行。' : ''}</p>
+    <div class="bar">${p.own ? '<button type="button" class="btn secondary" data-v="auto">用地图上的</button>' : ''}<span style="flex:1"></span><button type="button" class="btn secondary" data-v="cancel">取消</button><button type="submit" class="btn">保存</button></div></form>`;
+  document.body.appendChild(d);
+  const inp = $('#plIn', d), close = () => { d.close(); d.remove(); };
+  const save = async name => {
+    const id = 'placename:' + p.key;
+    if (name && name !== p.mapName) { await DB.put({ id, kind: 'placename', key: p.key, name, at: Date.now() }); D.placeNames.set(p.key, name); }
+    else { await DB.del(id); D.placeNames.delete(p.key); }
+    D.acts.forEach(x => { x._p = undefined; }); achCache = null;
+    refreshNames();
+  };
+  d.addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (!b) return; close(); if (b.dataset.v === 'auto') save('').then(() => toast('已换回地图上的名字')); });
+  $('form', d).addEventListener('submit', e => { e.preventDefault(); const v = inp.value.trim().slice(0, 40); close(); save(v).then(() => toast('地点名字已保存')); });
+  d.addEventListener('cancel', () => d.remove());
+  d.showModal();
+}
 
 // Park names come from OpenStreetMap (Nominatim, ≤ 1 request a second). Only the centre of an activity away
 // from home is sent; answers are kept on the phone, so each place is asked once.
@@ -397,7 +422,7 @@ function renameBox(a) {
   d.innerHTML = `<form><h3 tabindex="-1" autofocus>给这次运动起个名字</h3>
     <input id="nmIn" maxlength="30" autocomplete="off" enterkeyhint="done" value="${esc(cur ? cur.name : auto)}" aria-label="运动名称">
     <div class="chips">${chips.map(c => `<button type="button" class="chip" data-chip="${esc(c)}">${esc(c)}</button>`).join('')}</div>
-    <p class="hint">${p ? `识别到的地点：${esc(p.name)}（© OpenStreetMap）。` : ''}自动名称按地点和 ${esc(S.name)} 的动作来起：一直快跑、冲刺多叫撒欢，在小范围里慢慢转叫玩耍。</p>
+    <p class="hint">${p ? `识别到的地点：${esc(p.name)}。地点的名字可以在运动页点地点那一行改。` : ''}自动名称按地点和 ${esc(S.name)} 的动作来起：一直快跑、冲刺多叫撒欢，在小范围里慢慢转叫玩耍。</p>
     <div class="bar">${cur ? '<button type="button" class="btn secondary" data-v="auto">用自动名称</button>' : ''}<span style="flex:1"></span><button type="button" class="btn secondary" data-v="cancel">取消</button><button type="submit" class="btn">保存</button></div></form>`;
   document.body.appendChild(d);
   const inp = $('#nmIn', d);
@@ -719,6 +744,7 @@ function viewWalk(id) {
     <section class="card"><h2>步态分布</h2><p class="hint">各速度区间累计的时间（${spU()}）</p>${zonesHTML(a)}</section>
     <section class="card"><h2>分段</h2><p class="hint">每 ${a.splitLen >= 1000 ? a.splitLen / 1000 + ' km' : a.splitLen + ' m'} 一段，用时包含停顿</p>${splitsHTML(a)}</section>`;
   $('#renameBtn').addEventListener('click', () => renameBox(a));
+  root.querySelector('[data-aplace]').addEventListener('click', e => { if (e.target.closest('[data-place-edit]')) placeBox(a); });
   let mapApi = null;
   createMap($('#wMap'), a).then(m => { mapApi = m; if (m) cleanup.push(() => m.destroy()); });
   drawSpeed(a, q => mapApi && mapApi.hover(q));
@@ -1193,7 +1219,7 @@ function awardSheet(o) {
 const ACH_CATS = [['dist', '距离'], ['speed', '速度'], ['sprint', '冲刺'], ['habit', '坚持'], ['time', '时光'], ['explore', '探索'], ['fun', '趣味']];
 const ACH_LEVELS = [[0, '新手小狗'], [120, '小区新秀'], [300, '草地常客'], [550, '追风少年'], [850, '公园明星'], [1200, '飞毛腿'], [1600, '运动健将'], [2050, '街区传说'], [2550, '追风大师'], [3100, '草地之王'], [3700, '闪电化身'], [4350, '不知疲倦'], [5050, '传奇'], [5800, '汪界传奇'], [6600, '万狗之王']];
 const KEY_ACH = 'mio.ach.seen.v1';
-const APP_VERSION = 36;   // keep in step with VERSION in sw.js
+const APP_VERSION = 37;   // keep in step with VERSION in sw.js
 let achCache = null;
 function achievements() {
   const sig = [S.speedUnit, S.goalKm, S.goalMin, S.goalWalks, D.places.size].join('|');
@@ -1594,7 +1620,7 @@ async function restore(file, text) {
     let n = 0;
     for (const r of j.files) {
       if (r && r.id && Array.isArray(r.pts)) { await DB.put(r); n++; }
-      else if (r && r.id && (r.kind === 'name' || r.kind === 'health')) await DB.put(r);
+      else if (r && r.id && (r.kind === 'name' || r.kind === 'health' || r.kind === 'placename')) await DB.put(r);
     }
     if (j.settings && typeof j.settings === 'object') { const keep = S.gkey, tok = S.ghToken; S = { ...DEFAULTS, ...S, ...j.settings, gkey: keep, ghToken: tok }; saveSettings(); resetTz(); }
     await loadData(); render(); toast(`已恢复 ${n} 个文件`);
