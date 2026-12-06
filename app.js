@@ -1219,7 +1219,7 @@ function awardSheet(o) {
 const ACH_CATS = [['dist', '距离'], ['speed', '速度'], ['sprint', '冲刺'], ['habit', '坚持'], ['time', '时光'], ['explore', '探索'], ['fun', '趣味']];
 const ACH_LEVELS = [[0, '新手小狗'], [120, '小区新秀'], [300, '草地常客'], [550, '追风少年'], [850, '公园明星'], [1200, '飞毛腿'], [1600, '运动健将'], [2050, '街区传说'], [2550, '追风大师'], [3100, '草地之王'], [3700, '闪电化身'], [4350, '不知疲倦'], [5050, '传奇'], [5800, '汪界传奇'], [6600, '万狗之王']];
 const KEY_ACH = 'mio.ach.seen.v1';
-const APP_VERSION = 37;   // keep in step with VERSION in sw.js
+const APP_VERSION = 38;   // keep in step with VERSION in sw.js
 let achCache = null;
 function achievements() {
   const sig = [S.speedUnit, S.goalKm, S.goalMin, S.goalWalks, D.places.size].join('|');

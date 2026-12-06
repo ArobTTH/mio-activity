@@ -559,25 +559,30 @@ const Engine = (() => {
     const activities = [];
     const vehAt = new Array(n).fill(false); // step i → i+1 was driven
     const hasDense = (a, b) => { for (let k = a; k < b; k++) if (dt(k) <= CFG.denseDt) return true; return false; };
-    const addRange = (a, b, live, carBefore, carAfter, depth) => {
+    // qBefore / qAfter: the piece borders a long silence while away from home. Nobody saw how the dog got there
+    // or left, but it was not on foot, so for telling a real outing from a stop on the way it counts like a drive.
+    const addRange = (a, b, live, carBefore, carAfter, depth, qBefore = false, qAfter = false) => {
+      // A long silence (tracker off or out of reach) ends an activity: whatever comes after it is another one.
+      for (let k = a; k < b; k++) if (dt(k) > CFG.gapDt) { addRange(a, k, live, carBefore, false, depth, qBefore, away[k]); addRange(k + 1, b, live, false, carAfter, depth, away[k + 1], qAfter); return; }
+      const edges = (carBefore || qBefore) && (carAfter || qAfter);
       if (carBefore || carAfter) {
         const dense = hasDense(a, b);
         if (carBefore) { if (dense) while (a < b && dt(a) > CFG.denseDt) a++; else a++; }
         if (carAfter) { if (dense) while (b > a && dt(b - 1) > CFG.denseDt) b--; else b--; }
         if (b <= a) return;
-        if (carBefore && carAfter && (pts[b].t - pts[a].t) / 1000 < CFG.roadStop) return;
       }
       if (b <= a) return;
+      if (edges && (pts[b].t - pts[a].t) / 1000 < CFG.roadStop) return;
       const tr = analyzeTrack(pts.slice(a, b + 1));
       const cuts = []; tr.vsteps.forEach((v, k) => { if (v) cuts.push(a + k); });
       if (cuts.length && depth < 3) {
         let s = a, before = carBefore;
-        for (const c of cuts) { vehAt[c] = true; addRange(s, c, live, before, true, depth + 1); s = c + 1; before = true; }
-        addRange(s, b, live, before, carAfter, depth + 1);
+        for (const c of cuts) { vehAt[c] = true; addRange(s, c, live, before, true, depth + 1, s === a && qBefore, false); s = c + 1; before = true; }
+        addRange(s, b, live, before, carAfter, depth + 1, s === a && qBefore, qAfter);
         return;
       }
       if (tr.distance < 30 && tr.movingTime < 60) return;
-      if (carBefore && carAfter && (tr.movingTime < CFG.roadMove || (tr.duration < CFG.roadShort && tr.distance < CFG.roadDist))) return;
+      if (edges && (tr.movingTime < CFG.roadMove || (tr.duration < CFG.roadShort && tr.distance < CFG.roadDist))) return;
       tr.live = live && hasDense(a, b); tr.idx = [a, b]; tr.afterCar = carBefore; tr.beforeCar = carAfter;
       activities.push(tr);
     };
