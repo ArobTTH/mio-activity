@@ -22,8 +22,8 @@ function foil(stops, o = {}) {
 const FOIL = {
   steel: ['#eef2f6', '#c4cfda', '#f8fafc', '#aebccb', '#dfe6ee'],
   silver: ['#f6f9fc', '#b6c3d0', '#ffffff', '#9aacbd', '#e3ebf2'],
-  rose: ['#ffd6ba', '#e29a70', '#ffe9d8', '#c97c55', '#f7bd99'],
-  gold: ['#fff2bd', '#e3b44f', '#fff9e0', '#c28d2c', '#f7d980'],
+  rose: ['#f0d6c6', '#c99c84', '#f8ebe2', '#b38268', '#e2bba6'],
+  gold: ['#f1e3b6', '#c8a85e', '#f8f0d8', '#a98846', '#dcc487'],
 };
 // one layer: draw shapes in white, then let the foil show through them
 function layer(main, draw, fill, alpha = 1) {
@@ -53,15 +53,15 @@ async function drawMedal(o) {
   const famFoil = foil([T.a, T.b, mixc(T.a, '#ffffff', .5), T.b, mixc(T.b, T.d, .5)], { grain: .2, cycles: 2.1, seed: 11 });
   const famDeep = foil([T.b, mixc(T.b, T.d, .7), mixc(T.b, T.a, .35), T.d], { grain: .18, cycles: 1.8, seed: 23 });
   const famGlow = foil([mixc(T.a, '#ffffff', .35), T.a, mixc(T.a, '#ffffff', .7), mixc(T.a, T.b, .5)], { grain: .2, cycles: 2.2, seed: 27 });
-  const holo = foil([mixc(T.a, '#ffffff', .3), mixc(T.b, '#42d2ff', .55), mixc(T.a, '#ffffff', .75), mixc(T.b, '#ff9bd8', .45), T.a], { grain: .22, cycles: 2.8, seed: 19 });
-  const pearl = foil([mixc(T.a, '#ffffff', .78), mixc(T.b, '#ffffff', .86), '#ffffff', mixc('#bfe9ff', '#ffffff', .6), mixc(T.a, '#ffffff', .7), mixc('#ffd9ee', '#ffffff', .6)], { grain: .09, cycles: 2.4, seed: 21 });
+  const holo = foil([mixc(T.a, '#ffffff', .35), mixc(T.b, '#9fd3e6', .4), mixc(T.a, '#ffffff', .78), mixc(T.b, '#e6b9d2', .35), T.a], { grain: .2, cycles: 2.6, seed: 19 });
+  const pearl = foil([mixc(T.a, '#ffffff', .72), mixc(T.b, '#ffffff', .86), '#fbfaf8', mixc('#cfe4ee', '#ffffff', .6), mixc(T.a, '#ffffff', .66), mixc('#eedde6', '#ffffff', .6)], { grain: .09, cycles: 2.4, seed: 21 });
   const steel = foil(FOIL.steel, { grain: .1, seed: 5 }), silver = foil(FOIL.silver, { seed: 6 }), rose = foil(FOIL.rose, { seed: 9 }), gold = foil(FOIL.gold, { seed: 10 });
-  const blue = foil(['#5b7397', '#3f5578', '#7088ab'], { grain: .14, seed: 8 }), navy = foil(['#1d2a49', '#131d36', '#26365a'], { grain: .1, seed: 12 }), midnight = foil(['#1c1d4a', '#0f1030', '#27286a', '#141a3c'], { grain: .1, seed: 13 });
+  const blue = foil(['#5b7397', '#3f5578', '#7088ab'], { grain: .14, seed: 8 }), navy = foil(['#1d2740', '#141c30', '#27334f'], { grain: .1, seed: 12 }), midnight = foil(['#191e38', '#0f1326', '#232a48', '#141a30'], { grain: .1, seed: 13 });
   const M = [null,
     { plate: steel, frame: blue, line: blue, emblem: famFoil, band: navy, text: silver, num: silver, roman: blue, edge: '#18233d' },
     { plate: pearl, frame: famDeep, line: famDeep, emblem: famDeep, band: navy, text: silver, num: silver, roman: famDeep, edge: '#18233d' },
     { plate: navy, frame: rose, line: rose, emblem: famGlow, band: midnight, text: rose, num: rose, roman: rose, edge: '#0c1326' },
-    { plate: midnight, frame: gold, line: gold, emblem: holo, band: navy, text: gold, num: holo, roman: gold, edge: '#090b22' }][g];
+    { plate: midnight, frame: gold, line: gold, emblem: holo, band: navy, text: gold, num: holo, roman: gold, edge: '#0a0e1c' }][g];
   const outer = o.round ? (() => { const p = new Path2D(); p.arc(CX, CY, 222, 0, 7); return p; })() : hexP(236, 14);
   const ring = (R, w) => x => { x.lineWidth = w; if (o.round) { x.beginPath(); x.arc(CX, CY, R * .94, 0, 7); x.stroke(); } else x.stroke(hexP(R, Math.max(4, 14 * R / 236))); };
   // plate

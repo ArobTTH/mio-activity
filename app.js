@@ -1114,13 +1114,13 @@ function dial24(walks) {
 
 // ---------- medals ----------
 // Colours and pictograms of the medals. tools/medal-gen.js reads this part to render the pictures in medals/.
-const TONE = {   // b: the enamel (also used for progress bars); a, d, ink: lighter, darker, darkest of the same hue
-  graphite: { a: '#ffcf5c', b: '#f6aa12', d: '#c9830a', ink: '#6b3f00' },     // gold
-  oxblood: { a: '#ff8f7a', b: '#f05d47', d: '#c63f2b', ink: '#6e1a0e' },      // coral
-  terracotta: { a: '#ffa862', b: '#f5822c', d: '#ca5f11', ink: '#6a2e05' },   // orange
-  sage: { a: '#56d493', b: '#29b06d', d: '#18864f', ink: '#0b4428' },         // green
-  navy: { a: '#7aa9ff', b: '#4c81f1', d: '#305dc9', ink: '#152a66' },         // blue
-  ochre: { a: '#ae91ff', b: '#8965ef', d: '#6544c7', ink: '#2f176e' },        // violet
+const TONE = {   // b: the series colour (also used for progress bars); a, d, ink: lighter, darker, darkest of the same hue
+  graphite: { a: '#e9d5a1', b: '#c7a45a', d: '#96783a', ink: '#4f3d18' },     // champagne gold
+  oxblood: { a: '#e8b5a8', b: '#c4776a', d: '#96524a', ink: '#4f2620' },      // dusty rose
+  terracotta: { a: '#e9c3a0', b: '#c68d5c', d: '#96653d', ink: '#50321a' },   // copper
+  sage: { a: '#aed3c2', b: '#659c86', d: '#44735f', ink: '#1d3b30' },         // jade
+  navy: { a: '#b3c6e4', b: '#6584b6', d: '#44608c', ink: '#1d2c47' },         // steel blue
+  ochre: { a: '#c7bde4', b: '#8b7cb8', d: '#63568c', ink: '#2c2547' },        // lavender
 };
 const TONE_OF = { speed: 'graphite', sprint: 'oxblood', many: 'oxblood', run: 'terracotta', far: 'sage', day: 'sage', long: 'navy', streak: 'ochre' };
 // pictograms on a 24 grid, all one weight: solid shapes, or strokes this thick
@@ -1179,7 +1179,7 @@ function medal(o, size) {
   if (round) {   // a record's value changes, so it is lettered here, in the box the picture leaves empty
     const unit = ({ 'km/h': 'KM/H', mph: 'MPH', km: 'KM', m: 'M', '分钟': 'MIN' })[o.unit] || '', vs = String(o.val);
     const w = vs.length * 13.5 * .56 + (unit ? unit.length * 7.6 * .58 + 2.2 : 0), k = Math.min(1, 46 / w);   // widths as in the widest of the fonts below
-    over += `<text x="60.2" y="${(91.6 + 13.5 * k * .36).toFixed(1)}" text-anchor="middle" style="font-family:'DIN Condensed',Bahnschrift,'Arial Narrow','Helvetica Neue',sans-serif;font-stretch:condensed;font-weight:700;fill:#f7dd8f" letter-spacing=".3"><tspan font-size="${(13.5 * k).toFixed(1)}">${esc(vs)}</tspan>${unit ? `<tspan font-size="${(7.6 * k).toFixed(1)}" dx="2.2">${unit}</tspan>` : ''}</text>`;
+    over += `<text x="60.2" y="${(91.6 + 13.5 * k * .36).toFixed(1)}" text-anchor="middle" style="font-family:'DIN Condensed',Bahnschrift,'Arial Narrow','Helvetica Neue',sans-serif;font-stretch:condensed;font-weight:700;fill:#ecdcae" letter-spacing=".3"><tspan font-size="${(13.5 * k).toFixed(1)}">${esc(vs)}</tspan>${unit ? `<tspan font-size="${(7.6 * k).toFixed(1)}" dx="2.2">${unit}</tspan>` : ''}</text>`;
   }
   return `<span class="medal${L ? ' lk' : ''}" style="width:${size}px;height:${size}px" aria-hidden="true"><img src="medals/${src}.webp" alt="" decoding="async">${over ? `<svg viewBox="0 0 120 120">${over}</svg>` : ''}</span>`;
 }
@@ -1215,7 +1215,7 @@ function awardSheet(o) {
 const ACH_CATS = [['dist', '距离'], ['speed', '速度'], ['sprint', '冲刺'], ['habit', '坚持'], ['time', '时光'], ['explore', '探索'], ['fun', '趣味']];
 const ACH_LEVELS = [[0, '新手小狗'], [120, '小区新秀'], [300, '草地常客'], [550, '追风少年'], [850, '公园明星'], [1200, '飞毛腿'], [1600, '运动健将'], [2050, '街区传说'], [2550, '追风大师'], [3100, '草地之王'], [3700, '闪电化身'], [4350, '不知疲倦'], [5050, '传奇'], [5800, '汪界传奇'], [6600, '万狗之王']];
 const KEY_ACH = 'mio.ach.seen.v1';
-const APP_VERSION = 40;   // keep in step with VERSION in sw.js
+const APP_VERSION = 41;   // keep in step with VERSION in sw.js
 let achCache = null;
 function achievements() {
   const sig = [S.speedUnit, S.goalKm, S.goalMin, S.goalWalks, D.places.size].join('|');
@@ -1434,7 +1434,7 @@ function viewRecords() {
   const A = achievements(), ach = A.list.slice().sort((x, y) => (x.locked - y.locked) || (x.secret - y.secret) || (x.locked ? y.prog - x.prog : y.e.t - x.e.t));
   const awards = new Map([...recs, ...ach].map(o => [o.id, o]));
   const lv = A.level, lvp = lv.next ? (A.xp - lv.from) / (lv.next[0] - lv.from) : 1, CL = 2 * Math.PI * 34;
-  const levelCard = `<section class="card lvcard"><div class="lvring"><svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="34" fill="none" style="stroke:var(--line)" stroke-width="7"/><circle cx="40" cy="40" r="34" fill="none" stroke="#f0a92c" stroke-width="7" stroke-linecap="round" stroke-dasharray="${(CL * Math.max(.02, lvp)).toFixed(1)} ${CL.toFixed(1)}" transform="rotate(-90 40 40)"/></svg><div><small>LV</small><b>${lv.n}</b></div></div>
+  const levelCard = `<section class="card lvcard"><div class="lvring"><svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="34" fill="none" style="stroke:var(--line)" stroke-width="7"/><circle cx="40" cy="40" r="34" fill="none" stroke="#c7a45a" stroke-width="7" stroke-linecap="round" stroke-dasharray="${(CL * Math.max(.02, lvp)).toFixed(1)} ${CL.toFixed(1)}" transform="rotate(-90 40 40)"/></svg><div><small>LV</small><b>${lv.n}</b></div></div>
     <div class="lvinfo"><h2>${esc(lv.title)}</h2><p>奖章 <b>${A.earned.length}</b> / ${A.total} · <b>${A.xp}</b> 分</p><p class="lvnext">${lv.next ? `再 ${lv.next[0] - A.xp} 分升到 Lv.${lv.n + 1} ${esc(lv.next[1])}` : '已经是最高等级'}</p></div></section>`;
   const mini = (o, sub) => `<button class="mini" type="button" data-award="${o.id}">${medal(o, 76)}<b>${esc(o.title)}</b><small>${sub}</small></button>`;
   const nextRow = A.nextUp.length ? `<h2 class="sec-title">快到手了<small>往左滑看更多</small></h2><div class="hrow">${A.nextUp.map(o => mini({ ...A.tierOf(o.fam, o.tier, false), prog: o.prog }, `还差 ${esc(o.amt)}`)).join('')}</div>` : '';
