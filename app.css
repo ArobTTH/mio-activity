@@ -299,9 +299,9 @@ tr.partial td { color: var(--muted); }
 .row[hidden] { display: none; }
 
 /* records */
-:root { --lk-hi: #ffffff; --lk-base: #fbfaf8; --lk-lo: #ebe8e1; --lk-ink: #8a857a; --lk-face: #e9e7e0; --lk-lip: #d3d0c7; --lk-glyph: #fbfaf7; --lk-plate: #ffffff; --lk-op: 1; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --lk-hi: #3a3a3d; --lk-base: #2f2f32; --lk-lo: #252528; --lk-ink: #b9b9be; --lk-face: #333336; --lk-lip: #1e1e20; --lk-glyph: #5c5c61; --lk-plate: #47474c; --lk-op: .42; --lk-ink: #d5d5da; } }
-:root[data-theme="dark"] { --lk-hi: #3a3a3d; --lk-base: #2f2f32; --lk-lo: #252528; --lk-ink: #b9b9be; --lk-face: #333336; --lk-lip: #1e1e20; --lk-glyph: #5c5c61; --lk-plate: #47474c; --lk-op: .42; --lk-ink: #d5d5da; }
+:root { --lk-hi: #ffffff; --lk-base: #fbfaf8; --lk-lo: #ebe8e1; --lk-ink: #8a857a; --lk-face: #e9e7e0; --lk-lip: #d3d0c7; --lk-glyph: #fbfaf7; --lk-plate: #ffffff; --lk-op: .42; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --lk-hi: #3a3a3d; --lk-base: #2f2f32; --lk-lo: #252528; --lk-ink: #b9b9be; --lk-face: #333336; --lk-lip: #1e1e20; --lk-glyph: #5c5c61; --lk-plate: #47474c; --lk-op: .38; --lk-ink: #d5d5da; } }
+:root[data-theme="dark"] { --lk-hi: #3a3a3d; --lk-base: #2f2f32; --lk-lo: #252528; --lk-ink: #b9b9be; --lk-face: #333336; --lk-lip: #1e1e20; --lk-glyph: #5c5c61; --lk-plate: #47474c; --lk-op: .38; --lk-ink: #d5d5da; }
 .pill.gold { background: var(--gold-soft); color: var(--gold-ink); display: flex; width: fit-content; margin: 8px 0 0; font-weight: 600; }
 .pill.gold svg { width: 16px; height: 16px; }
 .rec-wash {
@@ -377,7 +377,10 @@ dialog.awardsheet .bar .btn { flex: 1; }
 .chip svg { width: 15px; height: 15px; }
 
 /* badge: plain SVG, sized by its width */
-.medal { display: block; flex: none; overflow: visible; }
+.medal { display: block; flex: none; position: relative; }
+.medal img { display: block; width: 100%; height: 100%; }
+.medal svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.medal.lk img { filter: grayscale(1) contrast(.85); opacity: var(--lk-op); }
 .award .medal { transition: transform .18s cubic-bezier(.3, 1.4, .5, 1); }
 .award:active .medal { transform: scale(.94); }
 .award .pbar { display: none; width: 64px; height: 4px; border-radius: 2px; background: var(--line); margin-top: 6px; overflow: hidden; }

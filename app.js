@@ -1161,31 +1161,27 @@ function rpoly(P, r) {
   return d + 'Z';
 }
 const hexPts = (cx, cy, R) => Array.from({ length: 6 }, (_, k) => { const a = (-90 + 60 * k) * Math.PI / 180; return [cx + R * Math.cos(a), cy + R * Math.sin(a)]; });
-// The medals are pictures: each was rendered once from a height map with real lighting (polished metal rim,
-// glazed enamel over engraved rays, embossed pictogram, a blank plate) by tools/medal-gen.js, which reads the
-// colours and pictograms above. Here only what changes is drawn on top: the number on the plate, the tier
-// dots, and the progress around a medal not yet earned. Being pictures, they look the same in every browser.
-const MEDAL_RING = { hex: rpoly(hexPts(60, 55.3, 56.6), 11.5) };
+// The medals are pictures drawn once by tools/medal-gen.js (which reads the colours and pictograms above):
+// flat etched emblems in foil, one per tier, in four grades that grow in size and ornament. The number of a
+// tier is part of its picture. Here only what changes is added: the progress around a medal not yet earned,
+// and the value on a personal record. Being pictures, they look the same in every browser.
+const medalGrade = (i, n) => { const r = n <= 1 ? 1 : i / (n - 1); return r < .2 ? 1 : r < .5 ? 2 : r < .85 ? 3 : 4; };
+const MEDAL_SCALE = [0, .80, .88, .95, 1];
 function medal(o, size) {
-  const L = o.locked, key = o.hue || 'speed', round = !!o.record;
-  const src = `medals/${o.secret ? 'secret' : (round ? 'r-' : '') + key}${L ? '-l' : ''}.webp`;
-  const sans = `font-family:-apple-system,'SF Pro Display','Helvetica Neue','Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',Arial,sans-serif`;
-  // the number, then the unit small; shrunk if it would not fit the plate
-  const vs = String(o.val), unit = o.unit ? String(o.unit) : '';
-  const cw = (s, f) => [...s].reduce((w, ch) => w + (/[.:,]/.test(ch) ? .3 : /[\/ ]/.test(ch) ? .38 : ch.charCodeAt(0) > 255 ? 1 : .58) * f, 0);
-  const want = cw(vs, 13.5) + (unit ? cw(unit, 8) + 2 : 0), k = Math.min(1, 43 / want), fs = 13.5 * k, fu = 8 * k;
-  const ink = L ? 'var(--lk-ink)' : '#2c3037';
-  const text = (dy, fill, op) => `<text x="60" y="${(101 + fs * .36 + dy).toFixed(1)}" text-anchor="middle" style="${sans};fill:${fill}" opacity="${op}"><tspan font-size="${fs.toFixed(1)}" style="font-weight:600" letter-spacing="-.2">${esc(vs)}</tspan>${unit ? `<tspan font-size="${fu.toFixed(1)}" dx="2" style="font-weight:600">${esc(unit)}</tspan>` : ''}</text>`;
-  const tiers = !round && o.tiers > 1 ? o.tiers : 0;
-  const dots = tiers ? Array.from({ length: tiers }, (_, i) => `<circle cx="${(60 + (i - (tiers - 1) / 2) * 5.6).toFixed(1)}" cy="82.8" r="1.7" fill="#fff" opacity="${L ? .5 : i < (o.tier || 0) ? .96 : .36}"/>`).join('') : '';
-  const p = Math.max(2, Math.min(100, (o.prog || 0) * 100)).toFixed(1), ring = `fill="none" pathLength="100" stroke-width="2.6" stroke-linecap="round"`;
-  const prog = L && o.prog != null ? (round
-    ? `<circle cx="60" cy="55.3" r="52.6" ${ring} stroke-dasharray="${p} 100" transform="rotate(-90 60 55.3)" style="stroke:${toneColor(key, o.tone)}"/>`
-    : `<path d="${MEDAL_RING.hex}" ${ring} stroke-dasharray="${p} 100" style="stroke:${toneColor(key, o.tone)}"/>`) : '';
-  return `<svg class="medal" viewBox="0 0 120 120" width="${size}" height="${size}" aria-hidden="true">
-${prog}<image href="${src}" x="0" y="0" width="120" height="120"${L ? ' style="opacity:var(--lk-op)"' : ''}/>
-${dots}${L ? '' : text(.7, '#fff', .8)}${text(0, ink, 1)}
-</svg>`;
+  const L = o.locked, key = o.hue || 'speed', round = !!o.record, f = o.fam;
+  const ti = f && o.key ? +o.key.split(':')[1] : 0, grade = o.secret ? 2 : f ? medalGrade(ti, f.tiers.length) : 4;
+  const src = o.secret ? 'secret' : round ? 'r-' + key : `${f.id}-${ti + 1}${f.id === 'vmax' && S.speedUnit === 'mph' ? 'm' : ''}`;
+  let over = '';
+  if (L && o.prog != null && !o.secret) {   // progress along the edge of the hexagon
+    const sc = MEDAL_SCALE[grade], u = 120 / 512, cy = (256 + sc * (-20 + (1 - sc) * 10)) * u, p = Math.max(2, Math.min(100, o.prog * 100)).toFixed(1);
+    over += `<path d="${rpoly(hexPts(60, cy, 236 * sc * u + 2.4), 4)}" fill="none" pathLength="100" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="${p} 100" style="stroke:${toneColor(key, o.tone)}"/>`;
+  }
+  if (round) {   // a record's value changes, so it is lettered here, in the box the picture leaves empty
+    const unit = ({ 'km/h': 'KM/H', mph: 'MPH', km: 'KM', m: 'M', '分钟': 'MIN' })[o.unit] || '', vs = String(o.val);
+    const w = vs.length * 13.5 * .56 + (unit ? unit.length * 7.6 * .58 + 2.2 : 0), k = Math.min(1, 46 / w);   // widths as in the widest of the fonts below
+    over += `<text x="60.2" y="${(91.6 + 13.5 * k * .36).toFixed(1)}" text-anchor="middle" style="font-family:'DIN Condensed',Bahnschrift,'Arial Narrow','Helvetica Neue',sans-serif;font-stretch:condensed;font-weight:700;fill:#f7dd8f" letter-spacing=".3"><tspan font-size="${(13.5 * k).toFixed(1)}">${esc(vs)}</tspan>${unit ? `<tspan font-size="${(7.6 * k).toFixed(1)}" dx="2.2">${unit}</tspan>` : ''}</text>`;
+  }
+  return `<span class="medal${L ? ' lk' : ''}" style="width:${size}px;height:${size}px" aria-hidden="true"><img src="medals/${src}.webp" alt="" decoding="async">${over ? `<svg viewBox="0 0 120 120">${over}</svg>` : ''}</span>`;
 }
 // drag a medal in the detail sheet to turn it a little
 function spinnable(el) {
@@ -1219,7 +1215,7 @@ function awardSheet(o) {
 const ACH_CATS = [['dist', '距离'], ['speed', '速度'], ['sprint', '冲刺'], ['habit', '坚持'], ['time', '时光'], ['explore', '探索'], ['fun', '趣味']];
 const ACH_LEVELS = [[0, '新手小狗'], [120, '小区新秀'], [300, '草地常客'], [550, '追风少年'], [850, '公园明星'], [1200, '飞毛腿'], [1600, '运动健将'], [2050, '街区传说'], [2550, '追风大师'], [3100, '草地之王'], [3700, '闪电化身'], [4350, '不知疲倦'], [5050, '传奇'], [5800, '汪界传奇'], [6600, '万狗之王']];
 const KEY_ACH = 'mio.ach.seen.v1';
-const APP_VERSION = 38;   // keep in step with VERSION in sw.js
+const APP_VERSION = 39;   // keep in step with VERSION in sw.js
 let achCache = null;
 function achievements() {
   const sig = [S.speedUnit, S.goalKm, S.goalMin, S.goalWalks, D.places.size].join('|');

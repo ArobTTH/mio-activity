@@ -1,7 +1,7 @@
 // Offline support: the app shell is cached on install; map tiles you've viewed are kept for offline use.
-const VERSION = 'mio-v38';
+const VERSION = 'mio-v39';
 const TILES = 'mio-tiles';
-const MEDALS = 'mio-medals-1';   // the medal pictures; kept across versions, renamed when the pictures change
+const MEDALS = 'mio-medals-2';   // the medal pictures; kept across versions, renamed when the pictures change
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'engine.js', 'leaflet.js', 'leaflet.css', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
