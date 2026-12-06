@@ -330,6 +330,9 @@ const actName = a => { const r = customRec(a); return r ? r.name : autoName(a); 
 function refreshNames() {
   root.querySelectorAll('[data-aname]').forEach(el => { const a = D.byId.get(el.dataset.aname); if (a) el.textContent = actName(a); });
   root.querySelectorAll('[data-aplace]').forEach(el => { const a = D.byId.get(el.dataset.aplace); if (a) el.innerHTML = placeLine(a); });
+  // the dog-park count on the list of walks, and the list itself when it is filtered, depend on the places too
+  const bar = root.querySelector('[data-wf="park"]');
+  if (bar) { const n = D.acts.filter(x => placeOf(x)?.dog).length; if (walkFilter === 'park' || String(n) !== bar.querySelector('small').textContent) { const y = scrollY; viewWalks(); scrollTo(0, y); } }
 }
 const placeLine = a => { const p = placeOf(a); return p ? `${IC.pin}<span>${esc(p.name)}</span><small>© OpenStreetMap</small>` : nearHome(a) ? `${IC.pin}<span>家附近</span>` : ''; };
 
@@ -345,7 +348,7 @@ async function resolvePlaces() {
     for (const a of D.acts) {
       if (todo.length >= 30) break;
       const f = feats(a), cell = cellOf(f.mid), rec = D.places.get(cell);
-      if ((rec && (rec.ok || Date.now() - rec.at < 30 * 86400e3)) || placeTried.has(cell) || nearHome(a)) continue;
+      if ((rec && (rec.ok || (rec.v === 2 && Date.now() - rec.at < 30 * 86400e3))) || placeTried.has(cell) || nearHome(a)) continue;
       placeTried.add(cell); todo.push([cell, f.mid]);
     }
     for (let i = 0; i < todo.length; i++) {
@@ -361,7 +364,7 @@ async function resolvePlaces() {
   } finally { placeBusy = false; }
 }
 async function lookupPlace(cell, p) {
-  const u = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${p.lat.toFixed(5)}&lon=${p.lon.toFixed(5)}&zoom=18&layer=poi&polygon_geojson=1&polygon_threshold=0.00005&accept-language=zh-CN,zh,en`;
+  const u = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${p.lat.toFixed(5)}&lon=${p.lon.toFixed(5)}&zoom=18&layer=poi&addressdetails=1&polygon_geojson=1&polygon_threshold=0.00005&accept-language=zh-CN,zh,en`;
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 15000);
   let j;
   try {
@@ -370,9 +373,12 @@ async function lookupPlace(cell, p) {
     if (!r.ok) return null;
     j = await r.json();
   } catch { return null; } finally { clearTimeout(timer); }
-  const rec = { id: 'place:' + cell, kind: 'place', cell, at: Date.now(), ok: false };
-  if (j && j.name && PARKISH[j.category] && PARKISH[j.category].includes(j.type)) {
-    Object.assign(rec, { ok: true, name: j.name, cat: j.category, type: j.type, bbox: (j.boundingbox || []).map(Number) });
+  const rec = { id: 'place:' + cell, kind: 'place', cell, at: Date.now(), ok: false, v: 2 };
+  // A dog park the map has no name for still counts as one: it is called after its town (or street).
+  const ad = (j && j.address) || {}, dog = !!j && j.category === 'leisure' && j.type === 'dog_park';
+  const near = ad.city || ad.town || ad.village || ad.suburb || ad.neighbourhood || ad.road || '';
+  if (j && (j.name || dog) && PARKISH[j.category] && PARKISH[j.category].includes(j.type)) {
+    Object.assign(rec, { ok: true, name: j.name || (near ? near + ' 狗公园' : '狗公园'), unnamed: !j.name, cat: j.category, type: j.type, bbox: (j.boundingbox || []).map(Number) });
     const g = j.geojson;
     if (g && (g.type === 'Polygon' || g.type === 'MultiPolygon') && JSON.stringify(g.coordinates).length < 300000) rec.geo = g;
   }
@@ -1187,7 +1193,7 @@ function awardSheet(o) {
 const ACH_CATS = [['dist', '距离'], ['speed', '速度'], ['sprint', '冲刺'], ['habit', '坚持'], ['time', '时光'], ['explore', '探索'], ['fun', '趣味']];
 const ACH_LEVELS = [[0, '新手小狗'], [120, '小区新秀'], [300, '草地常客'], [550, '追风少年'], [850, '公园明星'], [1200, '飞毛腿'], [1600, '运动健将'], [2050, '街区传说'], [2550, '追风大师'], [3100, '草地之王'], [3700, '闪电化身'], [4350, '不知疲倦'], [5050, '传奇'], [5800, '汪界传奇'], [6600, '万狗之王']];
 const KEY_ACH = 'mio.ach.seen.v1';
-const APP_VERSION = 35;   // keep in step with VERSION in sw.js
+const APP_VERSION = 36;   // keep in step with VERSION in sw.js
 let achCache = null;
 function achievements() {
   const sig = [S.speedUnit, S.goalKm, S.goalMin, S.goalWalks, D.places.size].join('|');
