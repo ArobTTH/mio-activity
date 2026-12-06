@@ -22,11 +22,8 @@ function foil(stops, o = {}) {
 const FOIL = {
   steel: ['#eef2f6', '#c4cfda', '#f8fafc', '#aebccb', '#dfe6ee'],
   silver: ['#f6f9fc', '#b6c3d0', '#ffffff', '#9aacbd', '#e3ebf2'],
-  slate: ['#2b3442', '#1d2531', '#374254'],
   rose: ['#ffd6ba', '#e29a70', '#ffe9d8', '#c97c55', '#f7bd99'],
   gold: ['#fff2bd', '#e3b44f', '#fff9e0', '#c28d2c', '#f7d980'],
-  coal: ['#20242c', '#171a21', '#272c37'],
-  night: ['#111620', '#0a0d13', '#171e2b'],
 };
 // one layer: draw shapes in white, then let the foil show through them
 function layer(main, draw, fill, alpha = 1) {
@@ -50,22 +47,27 @@ async function drawMedal(o) {
   const g = o.grade, T = o.tone, c = document.createElement('canvas'); c.width = c.height = S; const m = c.getContext('2d');
   const sc = [0, .80, .88, .95, 1][g]; m.setTransform(K, 0, 0, K, 0, 0); m.translate(256, 256); m.scale(sc, sc); m.translate(-256, -256 + (1 - sc) * 10);
   // materials by grade: plate, frame, emblem, lettering
-  const famDeep = foil([mixc(T.d, '#000000', .58), mixc(T.ink, '#000000', .35), mixc(T.d, '#000000', .45)], { grain: .12, seed: 3 });
-  const famFoil = foil([T.a, T.b, mixc(T.a, '#ffffff', .45), T.d, T.b], { grain: .22, cycles: 2.1, seed: 11 });
-  const holo = foil([T.a, mixc(T.b, '#35c8ff', .45), mixc(T.a, '#ffffff', .6), mixc(T.b, '#ff8ad0', .35), T.b], { grain: .24, cycles: 2.6, seed: 19 });
-  const steel = foil(FOIL.steel, { grain: .1, seed: 5 }), silver = foil(FOIL.silver, { seed: 6 }), slate = foil(FOIL.slate, { grain: .12, seed: 8 });
-  const rose = foil(FOIL.rose, { seed: 9 }), gold = foil(FOIL.gold, { seed: 10 }), coal = foil(FOIL.coal, { grain: .1, seed: 12 }), night = foil(FOIL.night, { grain: .1, seed: 13 });
+  // Colours. One deep blue runs through every grade (bands, edges, the two dark plates), so the series colour
+  // is the only strong hue on a medal: on a pale steel plate, then on mother-of-pearl, then lit against navy
+  // inside rose gold, then iridescent against midnight inside gold.
+  const famFoil = foil([T.a, T.b, mixc(T.a, '#ffffff', .5), T.b, mixc(T.b, T.d, .5)], { grain: .2, cycles: 2.1, seed: 11 });
+  const famDeep = foil([T.b, mixc(T.b, T.d, .7), mixc(T.b, T.a, .35), T.d], { grain: .18, cycles: 1.8, seed: 23 });
+  const famGlow = foil([mixc(T.a, '#ffffff', .35), T.a, mixc(T.a, '#ffffff', .7), mixc(T.a, T.b, .5)], { grain: .2, cycles: 2.2, seed: 27 });
+  const holo = foil([mixc(T.a, '#ffffff', .3), mixc(T.b, '#42d2ff', .55), mixc(T.a, '#ffffff', .75), mixc(T.b, '#ff9bd8', .45), T.a], { grain: .22, cycles: 2.8, seed: 19 });
+  const pearl = foil([mixc(T.a, '#ffffff', .78), mixc(T.b, '#ffffff', .86), '#ffffff', mixc('#bfe9ff', '#ffffff', .6), mixc(T.a, '#ffffff', .7), mixc('#ffd9ee', '#ffffff', .6)], { grain: .09, cycles: 2.4, seed: 21 });
+  const steel = foil(FOIL.steel, { grain: .1, seed: 5 }), silver = foil(FOIL.silver, { seed: 6 }), rose = foil(FOIL.rose, { seed: 9 }), gold = foil(FOIL.gold, { seed: 10 });
+  const blue = foil(['#5b7397', '#3f5578', '#7088ab'], { grain: .14, seed: 8 }), navy = foil(['#1d2a49', '#131d36', '#26365a'], { grain: .1, seed: 12 }), midnight = foil(['#1c1d4a', '#0f1030', '#27286a', '#141a3c'], { grain: .1, seed: 13 });
   const M = [null,
-    { plate: steel, frame: slate, line: slate, emblem: famFoil, band: slate, text: silver, edge: '#141a23' },
-    { plate: famDeep, frame: silver, line: silver, emblem: silver, band: night, text: silver, edge: '#0b0f15' },
-    { plate: coal, frame: rose, line: rose, emblem: famFoil, band: night, text: rose, edge: '#0b0d11' },
-    { plate: night, frame: gold, line: gold, emblem: holo, band: night, text: gold, edge: '#06080c' }][g];
+    { plate: steel, frame: blue, line: blue, emblem: famFoil, band: navy, text: silver, num: silver, roman: blue, edge: '#18233d' },
+    { plate: pearl, frame: famDeep, line: famDeep, emblem: famDeep, band: navy, text: silver, num: silver, roman: famDeep, edge: '#18233d' },
+    { plate: navy, frame: rose, line: rose, emblem: famGlow, band: midnight, text: rose, num: rose, roman: rose, edge: '#0c1326' },
+    { plate: midnight, frame: gold, line: gold, emblem: holo, band: navy, text: gold, num: holo, roman: gold, edge: '#090b22' }][g];
   const outer = o.round ? (() => { const p = new Path2D(); p.arc(CX, CY, 222, 0, 7); return p; })() : hexP(236, 14);
   const ring = (R, w) => x => { x.lineWidth = w; if (o.round) { x.beginPath(); x.arc(CX, CY, R * .94, 0, 7); x.stroke(); } else x.stroke(hexP(R, Math.max(4, 14 * R / 236))); };
   // plate
   layer(m, x => x.fill(outer), M.plate);
   // fine hatching across the field
-  if (g >= 2) layer(m, x => { x.save(); x.clip(o.round ? outer : hexP(204, 12)); x.lineWidth = 1.6; for (let y = 40; y < 440; y += 9) { x.beginPath(); x.moveTo(30, y); x.lineTo(482, y); x.stroke(); } x.restore(); }, M.line, g === 2 ? .22 : .16);
+  if (g >= 2) layer(m, x => { x.save(); x.clip(o.round ? outer : hexP(204, 12)); x.lineWidth = 1.6; for (let y = 40; y < 440; y += 9) { x.beginPath(); x.moveTo(30, y); x.lineTo(482, y); x.stroke(); } x.restore(); }, M.line, g === 2 ? .3 : .16);
   // rays from the centre
   if (g >= 3) layer(m, x => { x.save(); x.clip(o.round ? outer : hexP(204, 12)); x.lineWidth = g === 4 ? 2.6 : 2.2; for (let a = 0; a < 360; a += 6) { const q = a * Math.PI / 180; x.beginPath(); x.moveTo(CX + 96 * Math.cos(q), 196 + 96 * Math.sin(q)); x.lineTo(CX + 300 * Math.cos(q), 196 + 300 * Math.sin(q)); x.stroke(); } x.restore(); }, M.line, g === 4 ? .5 : .4);
   if (g >= 3) layer(m, x => { x.lineWidth = 2; x.beginPath(); x.arc(CX, 196, 96, 0, 7); x.stroke(); if (g === 4) { x.lineWidth = 1.2; x.beginPath(); x.arc(CX, 196, 104, 0, 7); x.stroke(); } }, M.line, .7);
@@ -85,7 +87,7 @@ async function drawMedal(o) {
   { const t = document.createElement('canvas'); t.width = t.height = S; const x = t.getContext('2d'); x.setTransform(m.getTransform()); x.drawImage(img, gx, gy, gs, gs); x.globalCompositeOperation = 'destination-out'; x.drawImage(img, gx + 3.2, gy + 3.2, gs, gs);
     x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = '#fff'; x.fillRect(0, 0, S, S); m.save(); m.setTransform(1, 0, 0, 1, 0, 0); m.globalAlpha = .5; m.drawImage(t, 0, 0); m.restore(); }
   // tier numeral at the top
-  if (o.roman) layer(m, x => { x.textAlign = 'center'; x.textBaseline = 'middle'; fit(x, o.roman, 21, 60, 2); x.fillText(o.roman, CX + 1, o.round ? 44 : 50); }, g === 1 ? slate : M.text, .95);
+  if (o.roman) layer(m, x => { x.textAlign = 'center'; x.textBaseline = 'middle'; fit(x, o.roman, 21, 60, 2); x.fillText(o.roman, CX + 1, o.round ? 44 : 50); }, M.roman, .95);
   // lettering band, edged with foil, and the number in its box
   const bandY = 296, bandH = 50;
   layer(m, x => { x.save(); x.clip(outer); x.fillRect(0, bandY, 512, bandH); x.restore(); }, M.band);
@@ -96,7 +98,7 @@ async function drawMedal(o) {
     layer(m, x => { x.beginPath(); x.roundRect(bx - 4, by - 4, w + 8, bh + 8, 12); x.fill(); }, M.edge);
     layer(m, x => { x.beginPath(); x.roundRect(bx, by, w, bh, 9); x.fill(); }, M.frame);
     layer(m, x => { x.beginPath(); x.roundRect(bx + 4, by + 4, w - 8, bh - 8, 6); x.fill(); }, M.band);
-    if (o.number != null) layer(m, x => { x.textAlign = 'center'; x.textBaseline = 'middle'; fit(x, o.number, px, 150, 1); x.fillText(o.number, CX + 1, by + bh / 2 + 3); }, g === 4 ? holo : M.text);
+    if (o.number != null) layer(m, x => { x.textAlign = 'center'; x.textBaseline = 'middle'; fit(x, o.number, px, 150, 1); x.fillText(o.number, CX + 1, by + bh / 2 + 3); }, M.num);
   }
   const out = document.createElement('canvas'); out.width = out.height = S / 2; const oc = out.getContext('2d'); oc.imageSmoothingQuality = 'high'; oc.drawImage(c, 0, 0, S / 2, S / 2); return out;
 }
