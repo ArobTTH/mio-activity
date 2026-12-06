@@ -1075,67 +1075,89 @@ function dial24(walks) {
 }
 
 // ---------- medals ----------
-// Minted coins in matte enamel: one muted colour each, soft light from the upper left, a hairline bevel,
-// a stepped inner field, an inscription around the rim, and the number set quietly in the middle.
-// Plain SVG (gradients, paths, text) so Safari and Chrome draw the same thing.
-const PAL = {}; // colours are picked per badge below
-const TONE = {
-  // clear, bright glazes; the lettering is the same hue, deep and saturated so it reads at a glance
-  graphite: { hi: '#fff3cc', base: '#ffd46e', lo: '#efab2f', ink: '#55360a' },   // honey
-  oxblood: { hi: '#ffe5de', base: '#ff9f89', lo: '#ee6f57', ink: '#661d10' },    // coral
-  terracotta: { hi: '#ffead4', base: '#ffbe80', lo: '#f09345', ink: '#5d2e06' }, // apricot
-  sage: { hi: '#e0f9eb', base: '#8cddb0', lo: '#4cbc7d', ink: '#0c4426' },       // mint
-  navy: { hi: '#e6efff', base: '#a3c3ff', lo: '#6890ee', ink: '#182b66' },       // sky
-  ochre: { hi: '#f3ebff', base: '#ccb1ff', lo: '#9c77ef', ink: '#34186f' },      // lilac
+// One badge system. Achievements are six-sided, personal records round; everything else is shared: a flat
+// enamel face in the series colour sitting on a darker lip, a keyline, one bold white pictogram, a dot per
+// tier, and the number on a white plate at the bottom. Plain SVG shapes and text only, so Safari and Chrome
+// draw the same thing.
+const TONE = {   // a → b: the face, top to bottom; d: the lip; ink: lettering on the plate
+  graphite: { a: '#ffcf5c', b: '#f6aa12', d: '#c9830a', ink: '#6b3f00' },     // gold
+  oxblood: { a: '#ff8f7a', b: '#f05d47', d: '#c63f2b', ink: '#6e1a0e' },      // coral
+  terracotta: { a: '#ffa862', b: '#f5822c', d: '#ca5f11', ink: '#6a2e05' },   // orange
+  sage: { a: '#56d493', b: '#29b06d', d: '#18864f', ink: '#0b4428' },         // green
+  navy: { a: '#7aa9ff', b: '#4c81f1', d: '#305dc9', ink: '#152a66' },         // blue
+  ochre: { a: '#ae91ff', b: '#8965ef', d: '#6544c7', ink: '#2f176e' },        // violet
 };
-const HUE = {}; // kept for callers
-const TONE_OF = { speed: 'graphite', sprint: 'oxblood', many: 'oxblood', run: 'terracotta', far: 'sage', day: 'sage', long: 'navy', streak: 'ochre',
-  d5: 'sage', d10: 'sage', d21: 'sage', d42: 'sage', d100: 'sage', s100: 'oxblood', s500: 'oxblood', fa: 'terracotta', fb: 'graphite',
-  w7: 'ochre', w30: 'ochre', park: 'sage', early: 'graphite', night: 'navy' };
-const UNIT_EN = { 'km/h': 'KM/H', mph: 'MPH', m: 'METERS', km: 'KM', '分钟': 'MIN', '次': 'TIMES', '天': 'DAYS', '之前': 'EARLY', '之后': 'LATE' };
+const TONE_OF = { speed: 'graphite', sprint: 'oxblood', many: 'oxblood', run: 'terracotta', far: 'sage', day: 'sage', long: 'navy', streak: 'ochre' };
+// pictograms on a 24 grid, all one weight: solid shapes, or strokes this thick
+const GS = 'fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"';
+const GLY = {
+  bolt: '<path d="M13.6 1.8 4.6 13.4h5.9l-1 8.8 9.9-12.4h-6.3z"/>',
+  dash: `<path d="M4.5 5.5 11 12l-6.5 6.5M13 5.5l6.5 6.5-6.5 6.5" ${GS} stroke-width="3.4"/>`,
+  paw: '<g transform="translate(-.4 -.9) scale(.954)"><ellipse cx="7" cy="10.5" rx="2.4" ry="3.1"/><ellipse cx="11.2" cy="6.6" rx="2.4" ry="3.2"/><ellipse cx="16.2" cy="6.8" rx="2.4" ry="3.2"/><ellipse cx="20" cy="11" rx="2.3" ry="3"/><path d="M13.6 12.2c-3.2 0-6.4 4.1-6.4 6.8 0 2.1 1.7 3.2 3.5 3.2 1.3 0 2-.6 3-.6s1.7.6 3 .6c1.8 0 3.5-1.1 3.5-3.2 0-2.7-3.2-6.8-6.6-6.8z"/></g>',
+  flame: '<path d="M12.6 1.6c.7 3.6-1.5 5.5-3.3 7.4-1.7 1.8-3.1 3.7-3.1 6.5a6 6 0 0 0 5.9 6.1 6.2 6.2 0 0 0 6.2-6.2c0-2.6-1.1-4.2-2.2-5.7-.4 1.6-1.1 2.6-2.3 2.9.9-3.2.5-7.1-1.2-11z"/>',
+  moon: '<path d="M14.8 2.4a9.6 9.6 0 1 0 6.9 14.6A8 8 0 0 1 14.8 2.4z"/>',
+  sun: `<circle cx="12" cy="12" r="4.6"/><path d="M12 1.8v2.4M12 19.8v2.4M1.8 12h2.4M19.8 12h2.4M4.8 4.8l1.7 1.7M17.5 17.5l1.7 1.7M4.8 19.2l1.7-1.7M17.5 6.5l1.7-1.7" ${GS} stroke-width="2.6"/>`,
+  clock: '<path fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1.3 4.6h2.6v4.8l3.4 2.1-1.35 2.2-4.65-2.85z"/>',
+  cal: '<rect x="6.6" y="1.8" width="2.6" height="5" rx="1.3"/><rect x="14.8" y="1.8" width="2.6" height="5" rx="1.3"/><path fill-rule="evenodd" d="M6 4.4h12a3.4 3.4 0 0 1 3.4 3.4v10.4a3.4 3.4 0 0 1-3.4 3.4H6a3.4 3.4 0 0 1-3.4-3.4V7.8A3.4 3.4 0 0 1 6 4.4zm2 11.2 1.6-1.6 1.9 1.9 3.9-3.9 1.6 1.6-5.5 5.5z"/>',
+  bars: '<rect x="3.4" y="13" width="4.6" height="8" rx="1.5"/><rect x="9.7" y="8.4" width="4.6" height="12.6" rx="1.5"/><rect x="16" y="3.4" width="4.6" height="17.6" rx="1.5"/>',
+  route: `<path d="M8.4 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.6" ${GS} stroke-width="2.9"/><circle cx="5.9" cy="18" r="3"/><circle cx="18.1" cy="6" r="3"/>`,
+  mount: '<path d="M1.6 20.2 8.7 7.6a1 1 0 0 1 1.75 0l2.9 5 1.7-2.5a1 1 0 0 1 1.7.05l5.7 9.4a.7.7 0 0 1-.6 1.05H2.2a.7.7 0 0 1-.6-1.4z"/>',
+  flag: '<rect x="4.4" y="2.2" width="2.7" height="19.8" rx="1.35"/><path d="M7.1 3.6h11.2a.7.7 0 0 1 .6 1.1L16.5 8.4l2.4 3.7a.7.7 0 0 1-.6 1.1H7.1z"/>',
+  trophy: `<path d="M7 2.8h10v5.9a5 5 0 0 1-10 0z"/><path d="M7 5H4.4v1.7A3.6 3.6 0 0 0 8 10.3M17 5h2.6v1.7a3.6 3.6 0 0 1-3.6 3.6" ${GS} stroke-width="2.1"/><path d="M10.8 13h2.4v3.8h-2.4zM8 16.6h8a1.2 1.2 0 0 1 1.2 1.2v3H6.8v-3A1.2 1.2 0 0 1 8 16.6z"/>`,
+  pin: '<path fill-rule="evenodd" d="M12 1.8a7.6 7.6 0 0 0-7.6 7.6c0 5.4 6.4 11.8 6.9 12.3a1 1 0 0 0 1.4 0c.5-.5 6.9-6.9 6.9-12.3A7.6 7.6 0 0 0 12 1.8zm0 4.7a2.9 2.9 0 1 1 0 5.8 2.9 2.9 0 0 1 0-5.8z"/>',
+  check: '<path fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-5.2 10.2 1.7-1.7 2.5 2.5 5.2-5.2 1.7 1.7-6.9 6.9z"/>',
+  rings: `<circle cx="12" cy="12" r="9" ${GS} stroke-width="2.6"/><circle cx="12" cy="12" r="4.6" ${GS} stroke-width="2.6"/><circle cx="12" cy="12" r="1.5"/>`,
+  loop: `<path d="M19.6 12.2a7.6 7.6 0 1 1-2.7-5.9" ${GS} stroke-width="2.9"/><path d="M19.4 1.8v6.6h-6.6z"/>`,
+  star: '<path d="m12 1.9 3 6.2 6.8.9-5 4.7 1.3 6.8L12 17.2l-6.1 3.3 1.3-6.8-5-4.7 6.8-.9z"/>',
+};
+const GLY_OF = { speed: 'bolt', sprint: 'dash', many: 'bolt', run: 'paw', far: 'mount', long: 'clock', day: 'sun', streak: 'flame',
+  dist: 'route', week: 'bars', month: 'bars', vmax: 'bolt', fast: 'dash', rb: 'trophy', spr: 'bolt', sprlen: 'dash', sprn: 'bolt', sprdist: 'route',
+  days: 'cal', walks: 'paw', hours: 'clock', perfect: 'rings', goal: 'flag', fullweek: 'check', early: 'sun', night: 'moon', triple: 'paw', weekend: 'cal',
+  park: 'paw', places: 'pin', away: 'mount', zoom: 'loop', combo: 'dash', quick: 'bolt', zen: 'paw', midnight: 'moon', allday: 'sun' };
 let medalN = 0;
 const hsl = (h, s, l) => `hsl(${h} ${s}% ${l}%)`;
-const toneColor = (key, tone) => (TONE[tone] || TONE[TONE_OF[key]] || TONE.graphite).lo;
+const toneColor = (key, tone) => (TONE[tone] || TONE[TONE_OF[key]] || TONE.graphite).b;
+// a polygon with rounded corners, as a path that starts next to its first corner
+function rpoly(P, r) {
+  let d = ''; const n = P.length;
+  for (let i = 0; i < n; i++) {
+    const [x0, y0] = P[(i + n - 1) % n], [x1, y1] = P[i], [x2, y2] = P[(i + 1) % n], l1 = Math.hypot(x1 - x0, y1 - y0), l2 = Math.hypot(x2 - x1, y2 - y1);
+    d += `${i ? 'L' : 'M'}${(x1 + (x0 - x1) * r / l1).toFixed(2)} ${(y1 + (y0 - y1) * r / l1).toFixed(2)}Q${x1.toFixed(2)} ${y1.toFixed(2)} ${(x1 + (x2 - x1) * r / l2).toFixed(2)} ${(y1 + (y2 - y1) * r / l2).toFixed(2)}`;
+  }
+  return d + 'Z';
+}
+const hexPts = (cx, cy, R) => Array.from({ length: 6 }, (_, k) => { const a = (-90 + 60 * k) * Math.PI / 180; return [cx + R * Math.cos(a), cy + R * Math.sin(a)]; });
+const HEX = rpoly(hexPts(60, 59, 57), 12), HEX_IN = rpoly(hexPts(60, 59, 47.5), 9.5);
 function medal(o, size) {
-  const id = 'c' + (++medalN), L = o.locked, key = o.hue || 'speed', T = TONE[o.tone] || TONE[TONE_OF[key]] || TONE.graphite;
-  const c = L ? { hi: 'var(--lk-hi)', base: 'var(--lk-base)', lo: 'var(--lk-lo)', ink: 'var(--lk-ink)' } : T;
-  const vs = String(o.val), n = [...vs].length, fs = o.icon ? (n <= 2 ? 36 : n <= 3 ? 31 : n <= 4 ? 27 : 22) : (n <= 2 ? 40 : n <= 3 ? 35 : n <= 4 ? 30 : 24);
-  const unit = o.unitEn || UNIT_EN[o.unit] || (o.unit ? String(o.unit).toUpperCase() : '');
-  const sans = `font-family:-apple-system,'SF Pro Display','Helvetica Neue','Segoe UI',Arial,sans-serif`;
-  const top = o.inscription || (o.record ? 'PERSONAL BEST' : 'MILESTONE'), bottom = '';
-  const arc = (r, a0, a1, sweep) => { const p = a => [60 + r * Math.cos(a * Math.PI / 180), 58 + r * Math.sin(a * Math.PI / 180)]; const [x0, y0] = p(a0), [x1, y1] = p(a1); return `M${x0.toFixed(2)} ${y0.toFixed(2)}A${r} ${r} 0 0 ${sweep} ${x1.toFixed(2)} ${y1.toFixed(2)}`; };
-  const icon = o.icon ? `<g opacity="${L ? .8 : .92}">${o.icon.replace('<svg ', `<svg x="47" y="${unit ? 17 : 21}" width="26" height="26" style="color:${c.ink}" `)}</g>` : '';
-  const ny = o.icon ? (unit ? 48.5 : 52.5) + fs * .72 : 67 + (fs - 33) * .3;
-  const C = 2 * Math.PI * 55.5;
-  // one stud per tier along the bottom of the rim; the filled ones are earned
-  const studs = o.tiers > 1 ? Array.from({ length: o.tiers }, (_, i) => { const an = (90 + ((o.tiers - 1) / 2 - i) * (o.tiers > 7 ? 7.5 : 9)) * Math.PI / 180; return `<circle cx="${(60 + 47.5 * Math.cos(an)).toFixed(2)}" cy="${(58 + 47.5 * Math.sin(an)).toFixed(2)}" r="1.75" style="fill:${c.ink}" opacity="${i < (o.tier || 0) ? .8 : .2}"/>`; }).join('') : '';
-  return `<svg class="medal" viewBox="0 0 120 124" width="${size}" height="${Math.round(size * 124 / 120)}" aria-hidden="true">
-<defs>
-<radialGradient id="${id}d" cx=".36" cy=".26" r=".9"><stop offset="0" style="stop-color:${c.hi}"/><stop offset=".55" style="stop-color:${c.base}"/><stop offset="1" style="stop-color:${c.lo}"/></radialGradient>
-<radialGradient id="${id}f" cx=".4" cy=".3" r=".85"><stop offset="0" style="stop-color:${c.base}"/><stop offset="1" style="stop-color:${c.lo}"/></radialGradient>
-<linearGradient id="${id}e" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="${L ? .7 : .85}"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="${L ? .06 : .12}"/></linearGradient>
-<linearGradient id="${id}s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="${L ? .08 : .13}"/><stop offset=".5" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity="${L ? .6 : .75}"/></linearGradient>
-<radialGradient id="${id}g" cx=".5" cy=".5" r=".5"><stop offset="0" style="stop-color:${L ? '#000' : c.lo}" stop-opacity="${L ? .07 : .45}"/><stop offset="1" style="stop-color:${L ? '#000' : c.lo}" stop-opacity="0"/></radialGradient>
-<path id="${id}t" d="${arc(45.7, 180, 360, 1)}"/><path id="${id}b" d="${arc(49.3, 180, 0, 0)}"/>
-</defs>
-<ellipse cx="60" cy="113" rx="42" ry="7" fill="url(#${id}g)"/>
-${L && o.prog != null ? `<circle cx="60" cy="58" r="55.5" fill="none" style="stroke:var(--line)" stroke-width="1.4"/><circle cx="60" cy="58" r="55.5" fill="none" style="stroke:${toneColor(key, o.tone)}" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="${(C * Math.max(0.02, Math.min(1, o.prog))).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 60 58)"/>` : ''}
-<circle cx="60" cy="58" r="52" fill="url(#${id}d)"/>
-<circle cx="60" cy="58" r="51.4" fill="none" stroke="url(#${id}e)" stroke-width="1.2"/>
-<circle cx="60" cy="58" r="43" fill="url(#${id}f)"/>
-<circle cx="60" cy="58" r="43" fill="none" stroke="url(#${id}s)" stroke-width="1.4"/>
-<circle cx="60" cy="58" r="39.2" fill="none" style="stroke:${c.ink}" stroke-opacity="${L ? .5 : .28}" stroke-width=".5"/>
-${L || true ? '' : `<g style="${sans};font-weight:600;fill:${c.ink}" font-size="6.2" letter-spacing="1.2" opacity=".85">
-<text text-anchor="middle"><textPath href="#${id}t" startOffset="50%">${esc(top)}</textPath></text>
-${bottom ? `<text text-anchor="middle"><textPath href="#${id}b" startOffset="50%">${esc(bottom)}</textPath></text>` : ''}
-<circle cx="13.6" cy="58" r=".9"/><circle cx="106.4" cy="58" r=".9"/></g>`}
-${studs}
-${icon}
-<g style="${sans}" text-anchor="middle">
-<text x="60" y="${ny + .9}" font-size="${fs}" style="font-weight:500;fill:#fff" opacity="${L ? .8 : .55}" letter-spacing="-.6">${esc(vs)}</text>
-<text x="60" y="${ny}" font-size="${fs}" style="font-weight:500;fill:${c.ink}" letter-spacing="-.6">${esc(vs)}</text>
-${unit ? `<text x="60" y="${ny + 11.5}" font-size="${unit.length > 6 ? 7.2 : 8.4}" letter-spacing="${unit.length > 6 ? 1.2 : 2}" style="font-weight:500;fill:${c.ink}" opacity=".85">${esc(unit)}</text>` : ''}
-</g>
+  const id = 'c' + (++medalN), L = o.locked, key = o.hue || 'speed', T = TONE[o.tone] || TONE[TONE_OF[key]] || TONE.graphite, round = !!o.record;
+  const c = L ? { d: 'var(--lk-lip)', ink: 'var(--lk-ink)', gl: 'var(--lk-glyph)', plate: 'var(--lk-plate)', face: 'var(--lk-face)' } : { ...T, gl: '#fff', plate: '#fff', face: `url(#${id}f)` };
+  const shape = (extra, dy) => round ? `<circle cx="60" cy="${59 + (dy || 0)}" r="52.5" ${extra}/>` : `<path d="${HEX}"${dy ? ` transform="translate(0 ${dy})"` : ''} ${extra}/>`;
+  const sans = `font-family:-apple-system,'SF Pro Display','Helvetica Neue','Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',Arial,sans-serif`;
+  // the plate: number, then the unit small
+  const vs = String(o.val), unit = o.unit ? String(o.unit) : '';
+  const cw = (s, f) => [...s].reduce((w, ch) => w + (/[.:,]/.test(ch) ? .3 : /[\/ ]/.test(ch) ? .38 : ch.charCodeAt(0) > 255 ? 1 : .58) * f, 0);
+  const pw = Math.max(44, cw(vs, 15) + (unit ? cw(unit, 9.5) + 2.5 : 0) + 20), px = 60 - pw / 2;
+  const tiers = o.tiers > 1 ? o.tiers : 0, gy = tiers ? 46.5 : 51;   // centre of the pictogram
+  const glyph = col => o.secret ? `<text x="60" y="${gy + 16}" text-anchor="middle" font-size="46" style="${sans};font-weight:600;fill:${col}">?</text>`
+    : `<g transform="translate(${60 - 23} ${gy - 23}) scale(1.9167)" style="color:${col};fill:${col}">${GLY[GLY_OF[key]] || GLY.star}</g>`;
+  const dots = tiers ? Array.from({ length: tiers }, (_, i) => `<circle cx="${(60 + (i - (tiers - 1) / 2) * 6.4).toFixed(1)}" cy="82.5" r="1.95" style="fill:${c.gl}" opacity="${i < (o.tier || 0) ? 1 : .34}"/>`).join('') : '';
+  const p = Math.max(2, Math.min(100, (o.prog || 0) * 100)).toFixed(1);
+  return `<svg class="medal" viewBox="0 0 120 130" width="${size}" height="${Math.round(size * 130 / 120)}" aria-hidden="true">
+<defs>${L ? '' : `<linearGradient id="${id}f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:${T.a}"/><stop offset="1" style="stop-color:${T.b}"/></linearGradient>
+<radialGradient id="${id}g" cx=".5" cy=".5" r=".5"><stop offset="0" style="stop-color:${T.d}" stop-opacity=".42"/><stop offset="1" style="stop-color:${T.d}" stop-opacity="0"/></radialGradient>`}
+<clipPath id="${id}k">${shape('')}</clipPath></defs>
+${L ? '' : `<ellipse cx="60" cy="123.5" rx="36" ry="5.5" fill="url(#${id}g)"/>`}
+${shape(`style="fill:${c.d}"`, 3.6)}
+${shape(`style="fill:${c.face}"`)}
+${L ? '' : `<path d="M-10 70 78-10h30L-10 100Z" fill="#fff" opacity=".13" clip-path="url(#${id}k)"/>`}
+${round ? `<circle cx="60" cy="59" r="44.5" fill="none" style="stroke:${c.gl}" stroke-opacity="${L ? .55 : .4}" stroke-width="1.5"/>` : `<path d="${HEX_IN}" fill="none" style="stroke:${c.gl}" stroke-opacity="${L ? .55 : .4}" stroke-width="1.5"/>`}
+${L ? '' : `<g opacity=".5" transform="translate(0 2)">${glyph(T.d)}</g>`}
+${glyph(c.gl)}
+${dots}
+${L && o.prog != null ? shape(`fill="none" pathLength="100" stroke-dasharray="${p} 100" stroke-width="3.4" stroke-linecap="round" style="stroke:${T.b}"${round ? ' transform="rotate(-90 60 59)"' : ''}`) : ''}
+<rect x="${px.toFixed(1)}" y="98.6" width="${pw.toFixed(1)}" height="20" rx="10" style="fill:${c.d}"/>
+<rect x="${px.toFixed(1)}" y="96" width="${pw.toFixed(1)}" height="20" rx="10" style="fill:${c.plate}"/>
+<text x="60" y="111.2" text-anchor="middle" style="${sans};fill:${c.ink}"><tspan font-size="15" style="font-weight:600" letter-spacing="-.2">${esc(vs)}</tspan>${unit ? `<tspan font-size="9.5" dx="2.5" style="font-weight:600">${esc(unit)}</tspan>` : ''}</text>
 </svg>`;
 }
 // drag a medal in the detail sheet to turn it a little
